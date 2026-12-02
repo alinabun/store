@@ -2,7 +2,8 @@
 // and the store function checks it against store.managers.
 import { uploadTo } from "./image.ts";
 import { $, api, copyBtn, html, mvr, raw, type Raw, render, store } from "./lib.ts";
-import { type Pin, pinPicker } from "./map.ts";
+import { baseMap, type Pin, pinPicker } from "./map.ts";
+import { metres, nearestRoute } from "./route.ts";
 import { qrSvg } from "./qr.ts";
 
 const AUTH_URL = `${import.meta.env.VITE_SUPABASE_URL}/auth/v1`;
@@ -94,7 +95,7 @@ addEventListener("popstate", () => route());
 function shell(tab: string, body: Raw) {
   render(app, html`
     <nav class="tabs">
-      ${[["orders", "Orders"], ["pack", "Pack"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
+      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
         html`<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)}
       <button class="secondary" id="out" style="margin-left:auto">Sign out</button>
     </nav>
@@ -113,6 +114,7 @@ async function route() {
     if (p.get("invoice")) return await invoiceView(p.get("invoice")!);
     switch (p.get("tab")) {
       case "pack": return await pack(p.get("date") || maleToday());
+      case "delivery": return await delivery();
       case "sales":
         switch (p.get("view")) {
           case "profit": return await profit();
@@ -202,6 +204,125 @@ async function orders(p: URLSearchParams) {
   $("#next")?.addEventListener("click", () => go({ ...filters, page: String(page + 1) }));
 }
 
+// ── Delivery: today's orders that are out for delivery, on a map, nearest next first (from this phone's location). ──
+
+type Stop = PackOrder & Pin;
+const distance = (m: number) => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
+
+async function delivery() {
+  shell("delivery", html`
+    <p class="small muted">Today's orders in <b>Out for delivery</b> on the Pack board. Numbers are the way round: the nearest to you first, then the nearest to that one.</p>
+    <div id="dl-map" class="dl-map"></div>
+    <div id="dl-info"></div>
+    <div id="dl-list"></div>`);
+  const date = maleToday();
+  const { L, map } = await baseMap($("#dl-map"));
+  const pins = L.layerGroup().addTo(map);
+  let orders: PackOrder[] = [], chosen: string | null = null, problem = "", fitted = false, busy = false;
+  let me: Pin | null = null;
+  // deno-lint-ignore no-explicit-any
+  let meDot: any = null;
+  const here = () => document.getElementById("dl-map"); // still on this tab?
+  const watch = navigator.geolocation?.watchPosition((p) => {
+    if (!here()) return navigator.geolocation.clearWatch(watch!);
+    me = { lat: p.coords.latitude, lng: p.coords.longitude };
+    if (meDot) meDot.setLatLng([me.lat, me.lng]);
+    else meDot = L.circleMarker([me.lat, me.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#2a7fff", fillOpacity: 1, interactive: false }).addTo(map);
+    draw();
+  }, () => {}, { enableHighAccuracy: true, maximumAge: 15_000 });
+  const timer = setInterval(() => (here() ? !busy && load() : clearInterval(timer)), 30_000); // other phones move cards too
+
+  async function load() {
+    try {
+      orders = (await call<{ orders: PackOrder[] }>(`/admin/pack?date=${date}`)).orders
+        .filter((o) => o.stage === "out" && o.fulfilment === "delivery" && !o.cancelled && !o.archived);
+      problem = "";
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+    draw();
+  }
+
+  async function deliver(id: string) {
+    busy = true;
+    draw();
+    try {
+      const r = await call<{ failed: { error: string }[] }>("/admin/pack-move", { ids: [id], stage: "delivered" });
+      problem = r.failed.map((f) => f.error).join(" ");
+      if (!problem) chosen = null;
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+    busy = false;
+    await load();
+  }
+
+  function draw() {
+    if (!here()) return;
+    const pinned = orders.filter((o): o is Stop => o.lat != null && o.lng != null);
+    const route = nearestRoute(me, pinned);
+    pins.clearLayers();
+    route.forEach((o, i) => {
+      const icon = L.divIcon({ className: `dl-pin${o.public_id === chosen ? " on" : ""}`, html: `<span><b>${i + 1}</b></span>`, iconSize: [34, 34], iconAnchor: [17, 40] }); // the point of the rotated drop is ~6 px below the box
+      L.marker([o.lat, o.lng], { icon, title: o.customer_name, keyboard: true }).on("click", () => ((chosen = o.public_id), draw())).addTo(pins);
+    });
+    if (!fitted && route.length) {
+      const pts = [...route.map((o) => [o.lat, o.lng]), ...(me ? [[me.lat, me.lng]] : [])];
+      map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 17 });
+      fitted = true;
+    }
+
+    const o = orders.find((x) => x.public_id === chosen) ?? null;
+    render($("#dl-info"), html`${problem ? html`<div class="notice bad">${problem}</div>` : ""}${o ? stopCard(o) : ""}`);
+    $("#dl-done")?.addEventListener("click", () => deliver(o!.public_id));
+    $("#dl-close")?.addEventListener("click", () => ((chosen = null), draw()));
+
+    const noPin = orders.filter((x) => x.lat == null || x.lng == null);
+    let from = me;
+    render($("#dl-list"), html`
+      <h2 style="margin-top:var(--space-4)">${orders.length ? `${plural(orders.length, "order")} in the bag` : "Nothing out for delivery"}</h2>
+      ${orders.length ? "" : html`<p class="muted">Move orders to <b>Out for delivery</b> on the <a href="?tab=pack">Pack board</a> and they show up here.</p>`}
+      <ol class="dl-list">${route.map((x) => {
+        const d = from ? distance(metres(from, x)) : "";
+        from = x;
+        return html`<li><button class="dl-row${x.public_id === chosen ? " on" : ""}" data-pick="${x.public_id}">
+          <b>${x.customer_name}</b> <span class="small muted">${x.boat ? `Boat · ${x.boat}` : x.area} · ${x.time_label}${d ? ` · ${d}` : ""}</span></button></li>`;
+      })}</ol>
+      ${noPin.length ? html`<h3>No pin</h3><ul class="dl-list">${noPin.map((x) => html`<li><button class="dl-row${x.public_id === chosen ? " on" : ""}" data-pick="${x.public_id}">
+        <b>${x.customer_name}</b> <span class="small muted">${x.address ?? "No address"}</span></button></li>`)}</ul>` : ""}`);
+    $("#dl-list").querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.onclick = () => {
+      chosen = b.dataset.pick!;
+      const x = pinned.find((p) => p.public_id === chosen);
+      if (x) map.setView([x.lat, x.lng], Math.max(map.getZoom(), 16));
+      draw();
+      $("#dl-info").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }));
+  }
+
+  const stopCard = (o: PackOrder) => {
+    const [label, tone] = payBadge(o);
+    const items = o.items.filter((i) => i.qty > 0).map((i) => `${i.name} ${i.qty}${i.free ? " free" : ""}`).join(", ");
+    return html`<div class="card dl-card">
+      <div class="pk-top"><b class="pk-name">${o.customer_name}</b><span class="pay ${tone}">${label}</span>
+        <button class="pk-link" id="dl-close" aria-label="Close">✕</button></div>
+      ${o.test ? html`<div class="small"><span class="chip review">🧪 Test, not real</span></div>` : ""}
+      <div><a href="tel:${o.phone.replace(/\s+/g, "")}">📞 ${o.phone}</a></div>
+      <div class="small">${o.boat ? `Boat ${o.time_label} · ${o.boat}` : `${o.time_label} · ${o.area}`}${o.eta ? html` · <b>Promised ${o.eta.from}–${o.eta.to}</b>` : ""}</div>
+      <div class="small">${plural(bunCount([o]), "bun")}${items ? ` · ${items}` : ""}</div>
+      ${o.address ? html`<div class="small">📍 ${o.address}</div>` : ""}
+      ${o.notes ? html`<div class="small"><i>${o.notes}</i></div>` : ""}
+      <div class="dl-acts">
+        <button class="deliver" id="dl-done" ${busy ? "disabled" : ""}>${o.payment === "cash" ? `✓ Delivered, ${mvr(o.cash_mvr!)} collected` : "✓ Mark delivered"}</button>
+        ${o.lat != null ? html`<a class="btn secondary-btn" href="https://www.google.com/maps/dir/?api=1&destination=${o.lat},${o.lng}" target="_blank" rel="noopener">Directions</a>` : ""}
+        <a class="small" href="?order=${o.public_id}">Open order</a>
+      </div>
+    </div>`;
+  };
+
+  if (watch === undefined) problem = "This browser can't share its location, so the order isn't from where you are.";
+  await load();
+}
+
 // ── Pack: the day's orders as a kanban board. One lane per batch; columns New, Preparing, Packing, Out for delivery / Pickup, Delivered. ──
 
 type PackItem = { name: string; qty: number; free: boolean };
@@ -216,6 +337,7 @@ type PackOrder = {
   fulfilment: "delivery" | "pickup"; time: string | null; time_label: string;
   area: "Malé" | "Hulhumalé" | "Other" | "Boat" | "Pickup"; boat: string | null;
   address: string | null; notes: string | null; items: PackItem[];
+  lat: number | null; lng: number | null; // the delivery pin (none for pickups and orders we entered)
   test: boolean; // 🧪 not real: don't bake or deliver
 };
 const LANES: [string, string, string][] = [["10:00", "☀️", "10 AM batch"], ["16:00", "🌇", "4 PM batch"]];
@@ -224,6 +346,9 @@ const PAY: Record<NonNullable<PackOrder["payment"]>, [string, string]> = {
   paid: ["✓ Paid", "ok"], free: ["🎁 Free", "free"], checking: ["Checking", "warn"], unpaid: ["Unpaid", "bad"], cash: ["💵 Cash", "warn"],
   credit: ["📒 Credit", "free"],
 };
+/** A card's corner badge: how it's paid, what to collect, or that it was cancelled. */
+const payBadge = (o: PackOrder): [string, string] => o.cancelled ? ["Cancelled, unpack", "bad"]
+  : o.payment === "cash" ? [`💵 Collect ${mvr(o.cash_mvr!)}`, "warn"] : PAY[o.payment ?? "unpaid"];
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const bunCount = (os: PackOrder[]) => os.reduce((n, o) => n + o.items.reduce((a, i) => a + i.qty, 0), 0);
 function bunTotals(os: PackOrder[]) {
@@ -309,8 +434,7 @@ async function pack(date: string) {
 
     const card = (o: PackOrder) => {
       const sel = selected.has(o.public_id), done = o.stage === "delivered";
-      const [label, tone] = o.cancelled ? ["Cancelled, unpack", "bad"]
-        : o.payment === "cash" ? [`💵 Collect ${mvr(o.cash_mvr!)}`, "warn"] : PAY[o.payment ?? "unpaid"];
+      const [label, tone] = payBadge(o);
       const where = o.fulfilment === "pickup" ? (done ? "Picked up" : `Pickup ${o.time_label}`)
         : o.boat ? `Boat ${o.time_label} · ${o.boat}` : `${o.time_label} · ${o.area}`;
       const items = o.items.filter((i) => i.qty > 0).map((i) => `${i.name} ${i.qty}${i.free ? " free" : ""}`).join(", ");

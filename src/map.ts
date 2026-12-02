@@ -6,6 +6,8 @@ const MALE: [number, number] = [4.1755, 73.5093];
 export interface Pin { lat: number; lng: number }
 
 function loadLeaflet(): Promise<void> {
+  // deno-lint-ignore no-explicit-any
+  if ((window as any).L) return Promise.resolve(); // already on the page (the admin opens more than one map)
   const css = Object.assign(document.createElement("link"), { rel: "stylesheet", href: LEAFLET + "leaflet.min.css" });
   document.head.append(css);
   return new Promise((ok, fail) => {
@@ -14,9 +16,9 @@ function loadLeaflet(): Promise<void> {
   });
 }
 
-/** Tap to drop a pin, drag to move it. Shows the customer's own location as a blue dot when they allow it. */
+/** A Leaflet map with our two base maps (street map, satellite) to switch between. */
 // deno-lint-ignore no-explicit-any
-export async function pinPicker(el: HTMLElement, initial: Pin | null, onChange: (p: Pin) => void): Promise<any> {
+export async function baseMap(el: HTMLElement, center: [number, number] = MALE, zoom = 14): Promise<{ L: any; map: any }> {
   await loadLeaflet();
   // deno-lint-ignore no-explicit-any
   const L = (window as any).L;
@@ -27,8 +29,15 @@ export async function pinPicker(el: HTMLElement, initial: Pin | null, onChange: 
   const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
     maxZoom: 19, attribution: "Imagery © Esri",
   });
-  const map = L.map(el, { layers: [streets] }).setView(initial ? [initial.lat, initial.lng] : MALE, initial ? 17 : 14);
+  const map = L.map(el, { layers: [streets] }).setView(center, zoom);
   L.control.layers({ Map: streets, Satellite: satellite }, undefined, { collapsed: false }).addTo(map);
+  return { L, map };
+}
+
+/** Tap to drop a pin, drag to move it. Shows the customer's own location as a blue dot when they allow it. */
+// deno-lint-ignore no-explicit-any
+export async function pinPicker(el: HTMLElement, initial: Pin | null, onChange: (p: Pin) => void): Promise<any> {
+  const { L, map } = await baseMap(el, initial ? [initial.lat, initial.lng] : MALE, initial ? 17 : 14);
 
   // deno-lint-ignore no-explicit-any
   let marker: any = null;

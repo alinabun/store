@@ -347,3 +347,20 @@ button.pk-put { min-height: 44px; padding: 8px 14px; flex: none; }
 .install-steps { margin: var(--space-2) 0 0; padding-left: 1.4em; }
 .install-steps li { margin-bottom: var(--space-2); }
 .inline-ico { vertical-align: -3px; }
+
+/* Admin Delivery tab: the bag on a map */
+.dl-map { height: min(55vh, 460px); border-radius: var(--radius-md); overflow: hidden; margin: var(--space-3) 0; }
+/* The teardrop is the inner span: rotating the marker itself would also rotate Leaflet's positioning transform. */
+.dl-pin span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50% 50% 50% 0; rotate: -45deg; background: var(--dark-roast); border: 2px solid var(--white); box-shadow: 0 2px 6px rgba(0, 0, 0, .35); }
+.dl-pin b { rotate: 45deg; color: var(--milk-bun); font: 700 14px/1 var(--font-body); }
+.dl-pin.on { z-index: 1000 !important; }
+.dl-pin.on span { background: var(--golden-crust); }
+.dl-pin.on b { color: var(--dark-roast); }
+.dl-card { display: grid; gap: var(--space-1); }
+.dl-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.dl-acts button.deliver { background: var(--ok-text); color: var(--white); padding: 12px 20px; }
+.dl-list { list-style: none; padding: 0; display: grid; gap: var(--space-1); counter-reset: stop; }
+ol.dl-list li { counter-increment: stop; }
+.dl-row { width: 100%; text-align: left; background: var(--white); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; font-weight: 500; }
+ol.dl-list .dl-row::before { content: counter(stop); display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 8px; border-radius: 50%; background: var(--dark-roast); color: var(--milk-bun); font-size: .8rem; font-weight: 700; }
+.dl-row.on { outline: 2px solid var(--golden-crust); }
