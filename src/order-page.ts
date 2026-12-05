@@ -48,7 +48,7 @@ interface View {
 }
 
 interface Tracker {
-  steps: string[]; step: number; starts_label: string | null;
+  steps: string[]; step: number; starts_label: string | null; ready_label?: string | null;
   eta: { from: string; to: string; at: string } | null; late: boolean;
 }
 
@@ -68,6 +68,7 @@ function trackerCard(v: View): Raw {
   const t = v.tracker!;
   const pickup = v.fulfilment === "pickup";
   const title = t.step === 4 ? (pickup ? "Picked up. Enjoy your buns!" : "Delivered. Enjoy your buns!")
+    : pickup && t.ready_label ? `Ready for pickup at ${t.ready_label}`
     : t.starts_label ? `We'll start your order at ${t.starts_label}`
     : t.eta ? `Estimated delivery ${t.eta.from} to ${t.eta.to}`
     : t.late ? "Running a little late: it'll be on its way soon"
