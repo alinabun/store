@@ -877,6 +877,7 @@ async function production(date: string) {
       </table></div>
       <div class="row" style="margin-top:var(--space-3);flex-wrap:wrap">
         <button>Save baking plan</button>
+        <button type="button" class="secondary" data-soldout="${b.bake}">Everything sold out</button>
         <span class="small muted grow">Same plan as the Telegram bot's /plan; Baked comes from /batch. Extras left = the higher of the two, minus all orders.</span>
       </div></form>
       <div data-msg="${b.bake}"></div>
@@ -944,6 +945,18 @@ async function production(date: string) {
         await call("/admin/plan", { date, bake: b.bake, lines });
         await production(date);
         msg(`${b.label} plan saved.`, true, b.bake);
+      } catch (err) {
+        msg((err as Error).message, false, b.bake);
+      }
+    };
+    // Sold out: what was made = what was ordered (leftovers on sale count as made already), so nothing is left to order.
+    app.querySelector<HTMLButtonElement>(`[data-soldout="${b.bake}"]`)!.onclick = async () => {
+      const lines = b.products.filter((p) => p.linked).map((p) => ({ product_id: p.product_id, qty: Math.max(0, p.preorders + p.extras - p.leftover) }));
+      if (!confirm(`Set the ${b.label}'s baking numbers to what's sold (${lines.reduce((a, l) => a + l.qty, 0)} buns)? Customers can't order more from it.`)) return;
+      try {
+        await call("/admin/plan", { date, bake: b.bake, lines });
+        await production(date);
+        msg(`${b.label}: sold out.`, true, b.bake);
       } catch (err) {
         msg((err as Error).message, false, b.bake);
       }
