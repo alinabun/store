@@ -1,5 +1,5 @@
 // "/" — pick buns, a day, a batch and details; the server re-prices everything.
-import { $, api, forgetOrder, loadError, html, mvr, raw, rememberOrder, render, savedOrders, store } from "./lib.ts";
+import { $, api, forgetOrder, loadError, html, igLink, mvr, raw, rememberOrder, render, savedOrders, store } from "./lib.ts";
 import { type Pin, pinPicker } from "./map.ts";
 import { notifyFor } from "./push.ts";
 import { flush, track } from "./track.ts";
@@ -35,6 +35,8 @@ let cutoff = "6 pm"; // from the server's cutoff hour
 let minDelivery = 0; // buns; delivery needs at least this many (from the server)
 let usdRate = 0; // MVR per USD in hundredths (from the server); 0 = no USD option
 let pausedUntil: string | null = null; // "1 PM" while delivery is paused today (admin Days tab)
+let soldOutToday = false; // nothing left in either batch today, and not closed
+let instagram = ""; // the handle, from the server
 const signedIn = store<{ session: string }>("alinabun.session");
 // Admin's "Start a test order" opens /?test=<pass>: this tab's orders are test orders (fake bank, 🧪 everywhere) until it
 // expires. Kept in this tab only, and taken out of the address so it isn't shared or bookmarked.
@@ -66,6 +68,8 @@ async function load() {
     ({ dates, today_date: today, pickup_place: pickupPlace, pickup_phone: pickupPhone, pickup_map_url: pickupMap } = r);
     minDelivery = Number(r.delivery_min_buns ?? 0);
     pausedUntil = r.delivery_paused_until ?? null;
+    soldOutToday = r.today === "sold_out";
+    instagram = r.instagram ?? "";
     usdRate = r.usd_rate ? Math.round(Number(r.usd_rate) * 100) : 0;
     const hr = Number(r.cutoff_hour);
     cutoff = `${hr % 12 || 12} ${hr < 12 ? "am" : "pm"}`;
@@ -106,6 +110,7 @@ async function load() {
       <div class="card menu-card">
         <h2>Choose your buns</h2>
         <p class="hint">Prices per bun.${minDelivery ? ` Delivery from ${minDelivery} ${minDelivery === 1 ? "bun" : "buns"}.` : ""}</p>
+        <div class="notice warn" id="restock" hidden></div>
         <div class="menu">
         ${products.map((p, i) => html`
           <div class="bun${p.is_new ? " new" : ""}" id="row-${p.id}">
@@ -455,6 +460,12 @@ function refreshBake() {
     pill.className = `stock${n === 0 ? " bad" : n <= 5 ? " warn" : ""}`;
     pill.hidden = !text;
   }
+  // Something is sold out today: more is coming. Only 10 AM to 9 PM, so it's ready before the last pickup (10 PM).
+  const hour = new Date(Date.now() + 5 * 3_600_000).getUTCHours(); // Malé
+  const restock = $("#restock");
+  restock.hidden = hour < 10 || hour >= 21 || !(soldOutToday || (d?.date === today && products.some((p) => !b?.products[p.id])));
+  render(restock, html`${soldOutToday ? "Today's buns are sold out." : "Sold out?"} More in about <b>40 mins</b>.${instagram
+    ? html` Questions? <a href="${igLink(instagram)}" target="_blank" rel="noopener">DM us on Instagram</a>.` : ""}`);
   // Deliveries are capped per day; when full, only pickup is offered. Pickup follows the batch's times.
   const radio = document.querySelector<HTMLInputElement>("input[name=fulfilment][value=delivery]")!;
   const pickupRadio = document.querySelector<HTMLInputElement>("input[name=fulfilment][value=pickup]")!;
