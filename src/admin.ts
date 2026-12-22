@@ -340,7 +340,7 @@ type PackOrder = {
   lat: number | null; lng: number | null; // the delivery pin (none for pickups and orders we entered)
   test: boolean; // 🧪 not real: don't bake or deliver
 };
-const LANES: [string, string, string][] = [["10:00", "☀️", "10 AM batch"], ["16:00", "🌇", "4 PM batch"]];
+const LANES: [string, string, string][] = [["10:00", "☀️", "8 AM batch"], ["16:00", "🌇", "4 PM batch"]];
 const STAGES: [PackOrder["stage"], string][] = [["new", "New"], ["preparing", "Preparing"], ["packing", "Packing"], ["out", "Out for delivery / Pickup"], ["delivered", "Delivered"]];
 const PAY: Record<NonNullable<PackOrder["payment"]>, [string, string]> = {
   paid: ["✓ Paid", "ok"], free: ["🎁 Free", "free"], checking: ["Checking", "warn"], unpaid: ["Unpaid", "bad"], cash: ["💵 Cash", "warn"],
@@ -597,7 +597,7 @@ async function newOrder() {
         <label>Time<select name="time"></select></label>
         <label class="deliv">Delivery fee (MVR)<input name="fee" inputmode="decimal" value="${dd.delivery_fee_male_mvr}"></label>
       </div>
-      <p class="hint deliv">Malé is ${mvr(dd.delivery_fee_male_mvr)}, outside Malé ${mvr(dd.delivery_fee_outside_male_mvr)}.</p>
+      <p class="hint deliv">Malé is ${mvr(dd.delivery_fee_male_mvr)}, Hulhumalé ${mvr(dd.delivery_fee_outside_male_mvr)}, Hulhulé ${mvr(dd.delivery_fee_hulhule_mvr)}.</p>
       <label class="deliv">Where to deliver<textarea name="address" maxlength="500" placeholder="House, street, island; or the boat and time"></textarea></label>
       <label>Notes <span class="muted">(optional)</span><textarea name="notes" maxlength="500"></textarea></label>
       <label class="row" style="margin-top:var(--space-4)" id="cod-row"><input type="checkbox" name="cod" style="width:auto"> 💵 Cash on delivery (collect when delivering)</label>
@@ -853,7 +853,8 @@ async function production(date: string) {
     paid: number; checking: number; unpaid: number; preorders: number; extras: number;
   };
   const isToday = date === maleToday();
-  const [r, lo] = await Promise.all([call(`/admin/production?date=${date}`), isToday ? call("/admin/leftovers") : null]);
+  const [r, lo, cat] = await Promise.all([call(`/admin/production?date=${date}`), isToday ? call("/admin/leftovers") : null, call("/admin/products")]);
+  const onSale = (cat.products as { id: string; name: string; active: boolean; restock_at: string | null }[]).filter((p) => p.active);
   type Bake = { bake: string; label: string; products: Row[] };
   const bakes = r.bakes as Bake[];
   const sum = (rows: Row[], k: keyof Row) => rows.reduce((a, p) => a + Number(p[k] ?? 0), 0);
@@ -896,6 +897,20 @@ async function production(date: string) {
       <label>Day<input type="date" id="d" value="${date}"></label>
     </div>
     ${lo ? leftoversCard(lo) : ""}
+    <form class="card" id="restock">
+      <h3>Restock countdown</h3>
+      <p class="small muted">Tick the buns and say when they're back. Customers see a countdown on each one while it's sold out today.</p>
+      <div class="row" style="flex-wrap:wrap">
+        ${onSale.map((p) => html`<label class="row" style="margin:0"><input type="checkbox" value="${p.id}" style="width:auto"> ${p.name}${p.restock_at && Date.parse(p.restock_at) > Date.now()
+          ? html` <b class="small">⏳ ${new Date(p.restock_at).toLocaleTimeString("en-US", { timeZone: "Indian/Maldives", hour: "numeric", minute: "2-digit" })}</b>` : ""}</label>`)}
+      </div>
+      <div class="row" style="margin-top:var(--space-3);flex-wrap:wrap">
+        <label>Back in (minutes)<input name="minutes" type="number" min="1" max="720" step="1" value="40" style="max-width:100px"></label>
+        <button>Start countdown</button>
+        <button type="button" class="secondary" id="restock-clear">Remove countdown</button>
+      </div>
+      <div id="restock-msg"></div>
+    </form>
     <h2>${r.label}</h2>
     <p>Deliveries: <b>${r.deliveries} of ${r.settings.delivery_max_orders}</b> · Pre-orders: <b>${bakes.reduce((a, b) => a + sum(b.products, "preorders"), 0)} of ${r.settings.preorder_max_buns}</b> buns
       <span class="muted small">(limits are in Days → Ordering settings)</span></p>
@@ -905,6 +920,19 @@ async function production(date: string) {
   // Saved messages show under the batch they're about; the leftovers and day messages at the bottom.
   const msg = (m: string, ok = false, bake = "") => render(bake ? app.querySelector<HTMLElement>(`[data-msg="${bake}"]`)! : $("#prod-msg"), html`<div class="notice ${ok ? "ok" : "bad"} small" style="margin-top:var(--space-3)">${m}</div>`);
   $<HTMLInputElement>("#d").onchange = (e) => go({ tab: "production", date: (e.target as HTMLInputElement).value });
+  const restock = async (minutes: number | null) => {
+    const product_ids = [...app.querySelectorAll<HTMLInputElement>("#restock input:checked")].map((i) => i.value);
+    const say = (m: string, ok: boolean) => render($("#restock-msg"), html`<div class="notice ${ok ? "ok" : "bad"} small" style="margin-top:var(--space-3)">${m}</div>`);
+    try {
+      await call("/admin/restock", { product_ids, minutes });
+      await production(date);
+      say(minutes === null ? "Countdown removed." : "Countdown started. Customers can see it now.", true);
+    } catch (err) {
+      say((err as Error).message, false);
+    }
+  };
+  $<HTMLFormElement>("#restock").onsubmit = (e) => { e.preventDefault(); restock(Number(app.querySelector<HTMLInputElement>("#restock [name=minutes]")!.value)); };
+  $("#restock-clear").onclick = () => restock(null);
   const leftForm = $<HTMLFormElement>("#leftovers");
   if (leftForm) {
     leftForm.onsubmit = async (e) => {
@@ -973,6 +1001,9 @@ async function production(date: string) {
       if (!lines.length) return msg("Enter how many more of a bun you made.", false, b.bake);
       try {
         await call("/admin/plan", { date, bake: b.bake, lines });
+        // They're back: an old countdown mustn't show again if they sell out.
+        const back = onSale.filter((p) => p.restock_at && lines.some((l) => l.product_id === p.id)).map((p) => p.id);
+        if (isToday && back.length) await call("/admin/restock", { product_ids: back, minutes: null });
         await production(date);
         msg(`Added to the ${b.label}. Customers can order them now.`, true, b.bake);
       } catch (err) {
@@ -1036,7 +1067,8 @@ async function days() {
         <label>Pre-orders close at (hour, 24h, the day before)<input name="order_cutoff_hour" type="number" min="1" max="23" step="1" value="${st.order_cutoff_hour}"></label>
         <label>Instagram handle<input name="instagram" value="@${st.instagram}"></label>
         <label>Delivery fee in Malé (MVR)<input name="delivery_fee_male_mvr" inputmode="decimal" value="${st.delivery_fee_male_mvr}"></label>
-        <label>Delivery fee outside Malé (MVR)<input name="delivery_fee_outside_male_mvr" inputmode="decimal" value="${st.delivery_fee_outside_male_mvr}"></label>
+        <label>Delivery fee to Hulhumalé (MVR)<input name="delivery_fee_outside_male_mvr" inputmode="decimal" value="${st.delivery_fee_outside_male_mvr}"></label>
+        <label>Delivery fee to Hulhulé (MVR)<input name="delivery_fee_hulhule_mvr" inputmode="decimal" value="${st.delivery_fee_hulhule_mvr}"></label>
         <label>USD rate (MVR per USD; blank = no USD)<input name="usd_rate" inputmode="decimal" placeholder="e.g. 15.42" value="${st.usd_rate ?? ""}"></label>
       </div>
       <p class="hint">With a USD rate, customers can choose to pay in USD: the order total ÷ the rate, rounded up to the next 0.50, into the USD account. Changing it doesn't change orders already placed.</p>
@@ -1094,6 +1126,7 @@ async function days() {
         order_cutoff_hour: n("order_cutoff_hour"), instagram: (f.elements.namedItem("instagram") as HTMLInputElement).value,
         delivery_fee_male_mvr: (f.elements.namedItem("delivery_fee_male_mvr") as HTMLInputElement).value,
         delivery_fee_outside_male_mvr: (f.elements.namedItem("delivery_fee_outside_male_mvr") as HTMLInputElement).value,
+        delivery_fee_hulhule_mvr: (f.elements.namedItem("delivery_fee_hulhule_mvr") as HTMLInputElement).value,
         usd_rate: (f.elements.namedItem("usd_rate") as HTMLInputElement).value,
         pickup_place: (f.elements.namedItem("pickup_place") as HTMLTextAreaElement).value,
         pickup_phone: (f.elements.namedItem("pickup_phone") as HTMLInputElement).value,

@@ -4,11 +4,11 @@ import { type Pin, pinPicker } from "./map.ts";
 import { notifyFor } from "./push.ts";
 import { flush, track } from "./track.ts";
 
-interface Product { id: string; name: string; description: string | null; price_mvr: string; image_url: string | null; thumb_url?: string | null; is_new?: boolean }
+interface Product { id: string; name: string; description: string | null; price_mvr: string; image_url: string | null; thumb_url?: string | null; is_new?: boolean; restock_secs?: number | null }
 interface TimeOption { value: string; label: string }
-/** One of a day's two batches (10 AM, 4 PM). Its stock and times are the ones that count. */
+/** One of a day's two batches (8 AM, 4 PM). Its stock and times are the ones that count. */
 interface Bake {
-  bake: string; label: string; ready: string; ready_now: boolean; ready_label: string;
+  bake: string; label: string; ready: string; ready_at: string; ready_now: boolean; ready_label: string;
   available: boolean; left: number;
   products: Record<string, number>; // buns of each kind still left in this batch
   delivery_times: TimeOption[]; pickup_times: TimeOption[];
@@ -37,6 +37,8 @@ let usdRate = 0; // MVR per USD in hundredths (from the server); 0 = no USD opti
 let pausedUntil: string | null = null; // "1 PM" while delivery is paused today (admin Days tab)
 let soldOutToday = false; // nothing left in either batch today, and not closed
 let instagram = ""; // the handle, from the server
+const backAt = new Map<string, number>(); // when each sold-out bun is back (admin Production), on this phone's clock
+let fees = { male: "", hulhumale: "", hulhule: "" }; // MVR, from the server
 const signedIn = store<{ session: string }>("alinabun.session");
 // Admin's "Start a test order" opens /?test=<pass>: this tab's orders are test orders (fake bank, 🧪 everywhere) until it
 // expires. Kept in this tab only, and taken out of the address so it isn't shared or bookmarked.
@@ -70,10 +72,13 @@ async function load() {
     pausedUntil = r.delivery_paused_until ?? null;
     soldOutToday = r.today === "sold_out";
     instagram = r.instagram ?? "";
+    fees = { male: r.delivery_fee_male_mvr, hulhumale: r.delivery_fee_outside_male_mvr, hulhule: r.delivery_fee_hulhule_mvr };
+    backAt.clear();
+    for (const p of products) if (p.restock_secs != null) backAt.set(p.id, Date.now() + p.restock_secs * 1000);
     usdRate = r.usd_rate ? Math.round(Number(r.usd_rate) * 100) : 0;
     const hr = Number(r.cutoff_hour);
     cutoff = `${hr % 12 || 12} ${hr < 12 ? "am" : "pm"}`;
-    $("#intro").textContent = `We bake twice a day: the 10 AM batch and the 4 PM batch. Pre-order by ${cutoff} the day before; after that, order our extra buns while they last.`;
+    $("#intro").textContent = `We serve from 8 AM to 11 PM and bake twice a day: the 8 AM batch and the 4 PM batch. Pre-order by ${cutoff} the day before; after that, order our extra buns while they last.`;
     // What this visitor saw on sale: the Visitors tab counts who came when buns were gone.
     track("menu", {
       today: r.today, open: dates.some((d) => d.available),
@@ -150,6 +155,8 @@ async function load() {
         </div>
 
         <div id="delivery-box">
+          <div class="notice warn" style="margin-top:var(--space-3)"><b>🚚 We deliver by gaadiya</b>. Malé costs a little more, but Hulhumalé is now <b>40% cheaper</b>:
+            <div>Malé: <b>${mvr(fees.male)}</b></div><div>Hulhumalé: <b>${mvr(fees.hulhumale)}</b> (was MVR 80)</div><div>Hulhulé: <b>${mvr(fees.hulhule)}</b></div></div>
           <div class="dates" role="radiogroup" aria-label="Deliver to" style="margin-top:var(--space-3)">
             <label><input type="radio" name="deliver_to" value="address" checked><span>To an address</span></label>
             <label><input type="radio" name="deliver_to" value="boat"><span>To a boat</span></label>
@@ -455,17 +462,23 @@ function refreshBake() {
     if ((qty.get(p.id) ?? 0) > n) setCount(p.id, n);
     $(`#row-${p.id}`).classList.toggle("soldout", n === 0);
     const pill = $(`#left-${p.id}`);
+    const back = n === 0 && d?.date === today && backAt.has(p.id);
     const text = n === 0 ? "Sold out" : d?.kind === "extras" || n <= 10 ? `${n} left` : ""; // 5 or fewer: in the warning colour
     pill.textContent = text;
     pill.className = `stock${n === 0 ? " bad" : n <= 5 ? " warn" : ""}`;
     pill.hidden = !text;
+    if (back) render(pill, html`Back <span data-back="${p.id}"></span>`);
   }
-  // Something is sold out today: more is coming. Only 10 AM to 9 PM, so it's ready before the last pickup (10 PM).
+  // Sold out today: when each bun is back, if a manager set a countdown; else just where to ask, while we're open.
   const hour = new Date(Date.now() + 5 * 3_600_000).getUTCHours(); // Malé
+  const out = soldOutToday ? products : d?.date === today ? products.filter((p) => !b?.products[p.id]) : [];
+  const timed = out.filter((p) => backAt.has(p.id));
   const restock = $("#restock");
-  restock.hidden = hour < 10 || hour >= 21 || !(soldOutToday || (d?.date === today && products.some((p) => !b?.products[p.id])));
-  render(restock, html`${soldOutToday ? "Today's buns are sold out." : "Sold out?"} More in about <b>40 mins</b>.${instagram
-    ? html` Questions? <a href="${igLink(instagram)}" target="_blank" rel="noopener">DM us on Instagram</a>.` : ""}`);
+  restock.hidden = !out.length || (!timed.length && (hour < 8 || hour >= 23));
+  render(restock, html`${soldOutToday ? "Today's buns are sold out. " : timed.length ? "" : "Some buns are sold out. "}${timed.map((p) =>
+    html`<div>⏳ <b>${p.name}</b> back <b data-back="${p.id}"></b></div>`)}${instagram
+    ? html`Questions? <a href="${igLink(instagram)}" target="_blank" rel="noopener">DM us on Instagram</a>.` : ""}`);
+  tick();
   // Deliveries are capped per day; when full, only pickup is offered. Pickup follows the batch's times.
   const radio = document.querySelector<HTMLInputElement>("input[name=fulfilment][value=delivery]")!;
   const pickupRadio = document.querySelector<HTMLInputElement>("input[name=fulfilment][value=pickup]")!;
@@ -477,10 +490,19 @@ function refreshBake() {
   else if (pickupRadio.disabled) radio.checked = true;
   fillTimes($<HTMLSelectElement>("#delivery-time"), b?.delivery_times ?? [], "asap");
   fillTimes($<HTMLSelectElement>("#pickup-time"), b?.pickup_times ?? []);
-  $<HTMLInputElement>("#boat-time").min = b?.bake ?? ""; // a boat can't come before the batch is ready
+  $<HTMLInputElement>("#boat-time").min = b?.ready_at ?? ""; // a boat can't come before the batch is ready
   refreshFulfilment();
   update();
 }
+
+/** The restock countdowns, every second. */
+function tick() {
+  for (const el of document.querySelectorAll<HTMLElement>("[data-back]")) {
+    const s = Math.ceil(((backAt.get(el.dataset.back!) ?? 0) - Date.now()) / 1000), two = (n: number) => String(n).padStart(2, "0");
+    el.textContent = s <= 0 ? "any minute: refresh to check" : `in ${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
+  }
+}
+setInterval(tick, 1000);
 
 /** The day's times, keeping the choice if it's still there. Nothing is chosen for them, except ASAP where it's offered. */
 function fillTimes(el: HTMLSelectElement, times: TimeOption[], preferred = "") {
@@ -512,13 +534,13 @@ function refreshDeliverTo() {
     : "We deliver in Malé, Hulhulé and Hulhumalé. Tap the map to put a pin on your home. Drag the pin to move it. The blue dot is where you are now.";
 }
 
-/** The server decides the fee (one for Malé, one for outside); show it and add it to the total. */
+/** The server decides the fee (Malé, Hulhumalé or Hulhulé); show it and add it to the total. */
 async function quoteFee() {
   if (!pin) return;
   try {
-    const r = await api<{ fee_mvr: string; in_male: boolean }>(`/delivery-fee?lat=${pin.lat}&lng=${pin.lng}`);
+    const r = await api<{ fee_mvr: string; area: string }>(`/delivery-fee?lat=${pin.lat}&lng=${pin.lng}`);
     fee = Math.round(Number(r.fee_mvr) * 100);
-    $("#fee-status").textContent = r.in_male ? `Delivery in Malé: ${mvr(r.fee_mvr)}.` : `Outside Malé: delivery fee ${mvr(r.fee_mvr)}.`;
+    $("#fee-status").textContent = `Delivery to ${r.area} by gaadiya: ${mvr(r.fee_mvr)}.`;
   } catch (e) {
     $("#fee-status").textContent = (e as Error).message; // e.g. outside the delivery area
     // Where we don't deliver yet, to about 1 km (the server rounds it too).
@@ -622,7 +644,7 @@ async function submit(e: SubmitEvent) {
   const toBoat = fulfilment() === "delivery" && deliverTo() === "boat";
   if (toBoat && !boat) return showError("Please search for your boat and pick it from the list.");
   if (toBoat && !$<HTMLInputElement>("#boat-time").value) return showError("Please say what time the boat will be there.");
-  if (toBoat && $<HTMLInputElement>("#boat-time").value < bk.bake) return showError(`The ${bk.label} is ready at ${bk.ready}. Please pick a later time for the boat.`);
+  if (toBoat && $<HTMLInputElement>("#boat-time").value < bk.ready_at) return showError(`The ${bk.label} is ready at ${bk.ready}. Please pick a later time for the boat.`);
   const time = fulfilment() === "pickup" ? $<HTMLSelectElement>("#pickup-time").value : toBoat ? "" : $<HTMLSelectElement>("#delivery-time").value;
   if (!toBoat && !time) return showError(fulfilment() === "pickup" ? "Please choose what time you'll come." : "Please choose a delivery time.");
   if (fulfilment() === "delivery" && !pin) {

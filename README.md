@@ -36,7 +36,7 @@ with `data-track="name"` to count it; links to other sites are counted by their 
    the orders, and returns the order ID (`AB-7K4Q`) and the status token.
    Delivery is to an address or to a boat (picked from FollowMe's boat list, imported daily, plus the time it will
    be at the pin). Delivery outside Malé adds MVR 80 (editable); pickup is free.
-   Customers choose a time: delivery is ASAP (today only), 10 AM, 12 PM or 4 PM; pickup is every half hour, 10 AM to 10 PM.
+   Customers choose a time: delivery is ASAP or after a round of the batch; pickup is every half hour, 8 AM to 11 PM.
    Their details (name, phone, pin or boat) are saved only on their phone, with a list to pick from and a "Clear form" button.
 2. `/order/?t=…` shows the bank details (the USD account and amount for USD orders, with a USD QR) and a PayMV QR for the total (scan with the BML app, or save it and scan
    from photos). The customer transfers, uploads a screenshot (compressed to 1600 px in
