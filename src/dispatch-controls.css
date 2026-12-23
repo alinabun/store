@@ -1,0 +1,113 @@
+/* Dispatch controls — compact, refined bakery admin.
+   Imported last; overrides style.css for .dispatch only. */
+
+/* --- action rows: wrap neatly, no horizontal overflow --- */
+.dispatch .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+/* --- every dispatch control: consistent height, type, radius --- */
+.dispatch button,
+.dispatch .actions > a {
+  appearance: none;
+  box-sizing: border-box;
+  min-height: 44px;              /* touch target */
+  width: auto;                   /* undo inherited 100% on .primary */
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+
+/* --- primary: one high-contrast dark-roast action per decision --- */
+.dispatch button.primary {
+  background: var(--dark-roast);
+  color: var(--text-inverse);
+  border-color: var(--dark-roast);
+}
+.dispatch button.primary:hover {
+  background: #2c1a10;
+  border-color: #2c1a10;
+}
+.dispatch button.primary:disabled {
+  background: var(--toasted-crumb);
+  border-color: var(--toasted-crumb);
+  opacity: .5;
+  cursor: default;
+}
+
+/* --- secondary: outlined, quiet, on light surface --- */
+.dispatch button.secondary,
+.dispatch .actions > a {
+  background: var(--bg-raised);
+  color: var(--text);
+  border-color: var(--border-strong);
+  text-decoration: none;
+}
+.dispatch button.secondary:hover,
+.dispatch .actions > a:hover {
+  background: var(--surface);
+  border-color: var(--toasted-crumb);
+}
+.dispatch button.secondary:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+/* --- copy: understated, never competes with the primary --- */
+.dispatch button.copy {
+  background: none;
+  color: var(--text-muted);
+  border-color: transparent;
+  padding: 10px 8px;
+}
+.dispatch button.copy:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* --- quiet danger for cancel / discard --- */
+.dispatch button[data-do="cancel"],
+.dispatch button[data-do="discard"] {
+  background: none;
+  color: var(--text-muted);
+  border-color: transparent;
+}
+.dispatch button[data-do="cancel"]:hover,
+.dispatch button[data-do="discard"]:hover {
+  background: rgba(155, 44, 44, 0.08);
+  color: #9b2c2c;
+}
+
+/* --- focus: visible ring on every dispatch control --- */
+.dispatch button:focus-visible,
+.dispatch .actions > a:focus-visible {
+  outline: 2px solid var(--golden-crust);
+  outline-offset: 2px;
+}
+
+/* --- small screens: only action rows grow; nothing else --- */
+@media (max-width: 480px) {
+  .dispatch .actions > button.primary {
+    flex: 1 1 auto;
+  }
+  .dispatch .actions > button.secondary,
+  .dispatch .actions > a {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
