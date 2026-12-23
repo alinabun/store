@@ -1,6 +1,5 @@
 // "/admin/" — managers. Supabase Auth email + password (no sign-up); every call carries the JWT
 // and the store function checks it against store.managers.
-import { dispatchBoard } from "./dispatch.ts";
 import { uploadTo } from "./image.ts";
 import { $, api, copyBtn, html, mvr, raw, type Raw, render, store } from "./lib.ts";
 import { baseMap, type Pin, pinPicker } from "./map.ts";
@@ -96,7 +95,7 @@ addEventListener("popstate", () => route());
 function shell(tab: string, body: Raw) {
   render(app, html`
     <nav class="tabs">
-      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["dispatch", "Dispatch"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
+      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
         html`<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)}
       <button class="secondary" id="out" style="margin-left:auto">Sign out</button>
     </nav>
@@ -116,7 +115,6 @@ async function route() {
     switch (p.get("tab")) {
       case "pack": return await pack(p.get("date") || maleToday());
       case "delivery": return await delivery();
-      case "dispatch": return await dispatchBoard(call, shell, p.get("date") || maleToday(), p.get("find") || "");
       case "sales":
         switch (p.get("view")) {
           case "profit": return await profit();
@@ -712,7 +710,6 @@ async function orderDetail(id: string) {
       ? " The buns are held until you mark it paid or cancel it; it doesn't expire. The customer can also pay with the link below." : ""}</div>` : ""}
     <div class="card">
       <h2>Actions</h2>
-      ${o.fulfilment === "delivery" ? html`<a href="?tab=dispatch&date=${o.delivery_date}&find=${encodeURIComponent(o.public_id)}">Dispatch, track or pay driver →</a>` : ""}
       <div class="actions">${o.actions.length ? o.actions.map((a: string) => html`<button data-action="${a}" class="${a === "cancel" || a === "reject_order" ? "secondary" : ""}">${ACTION_LABELS[a]}</button>`) : html`<span class="muted">None</span>`}</div>
       <div id="act-err"></div>
     </div>
@@ -957,12 +954,11 @@ async function production(date: string) {
       msg((err as Error).message, false, "#plan-msg");
     }
   };
-  // Sold out: what was made = what was ordered (leftovers on sale count as made already), so nothing is left to order.
   $("#soldout").onclick = async () => {
-    const lines = rows.filter((p) => p.linked).map((p) => ({ product_id: p.product_id, qty: Math.max(0, p.preorders + p.extras - p.leftover) }));
-    if (!confirm(`Set the day's baking numbers to what's sold (${lines.reduce((a, l) => a + l.qty, 0)} buns)? Customers can't order more for that day.`)) return;
+    const n = rows.reduce((a, p) => a + left(p), 0);
+    if (!confirm(`Take the ${n} buns left off sale, leftovers too? The baking numbers become what's sold, and customers can't order more for that day.`)) return;
     try {
-      await call("/admin/plan", { date, lines });
+      await call("/admin/sold-out", { date });
       await production(date);
       msg("Everything is sold out.", true, "#plan-msg");
     } catch (err) {

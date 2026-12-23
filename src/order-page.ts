@@ -26,7 +26,6 @@ interface View {
   cod?: boolean; // cash on delivery: no pay steps
   credit?: boolean; // on the account's credit: no pay steps, they pay what they owe later
   out_for_delivery?: boolean; // on its way (the Pack board's Out for delivery)
-  delivery_progress?: string;
   tracker?: Tracker | null; // where it is, from when the bakery starts it (store rules.ts tracker)
   viber?: string | null; // viber:// link to the bakery
   bank: { bank: string; account_name: string; account_number: string } | null;
@@ -159,7 +158,6 @@ function paint() {
     </div>
 
     ${v.tracker ? trackerCard(v) : headline(v)}
-    ${v.delivery_progress ? html`<p class="notice info">Delivery · ${v.delivery_progress.replaceAll("_"," ")}</p>` : ""}
     ${v.tracker && v.cod && v.status === "awaiting_payment" ? html`<div class="notice warn"><b>💵 Please have ${money(v, v.total_mvr)} in cash ready.</b></div>` : ""}
     ${v.message ? html`<div class="notice bad">${v.message}</div>` : ""}
     ${v.overpaid_mvr ? html`<div class="notice info">You sent ${money(v, v.paid_amount!)} and your order is ${money(v, due(v))}.
