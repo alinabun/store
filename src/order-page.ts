@@ -34,13 +34,12 @@ interface View {
   overpaid_mvr: string | null; // in the order's currency
   fulfilment: "delivery" | "pickup";
   time_label: string | null;
-  bake?: string;
-  bake_label?: string;
   pickup_place: string | null;
   pickup_phone: string | null;
   pickup_map_url: string | null;
   instagram: string;
   delivery_fee_mvr: string;
+  delivery_fee_normal_mvr?: string | null; // the normal fee, when this customer has a lower one
   boat: { name: string; time: string | null } | null;
   pay_by: string | null;    // unpaid orders are cancelled after this
   late_upload: boolean;     // cancelled for not paying in time; a slip can still be sent
@@ -166,6 +165,7 @@ function paint() {
 
     ${v.pay_by ? html`<div class="notice warn small">Please pay by <b>${new Date(v.pay_by).toLocaleTimeString("en-GB", { timeZone: "Indian/Maldives", hour: "2-digit", minute: "2-digit" })}</b>.
       After that the order is cancelled and the buns go back on sale.</div>` : ""}
+    ${v.status === "awaiting_payment" && v.delivery_fee_normal_mvr ? html`<div class="notice ok">💛 <b>A special delivery price for you:</b> ${specialFee(v)}</div>` : ""}
     ${v.status === "awaiting_payment" && !v.on_hold && !v.cod && !v.credit ? payBlock(payee()) : ""}
     ${v.can_cancel ? html`
       <div class="card">
@@ -190,11 +190,13 @@ function paint() {
       <h2>Your order</h2>
       <table class="items">
         ${v.items.map((i) => html`<tr><td>${i.qty} × ${i.product_name}</td><td>${i.gift_no ? "🎁 Free" : mvr(Number(i.unit_price) * i.qty)}</td></tr>`)}
-        ${Number(v.delivery_fee_mvr) > 0 ? html`<tr><td>Delivery</td><td>${mvr(v.delivery_fee_mvr)}</td></tr>` : ""}
+        ${v.delivery_fee_normal_mvr ? html`<tr><td>Delivery<div class="small"><b>💛 Special price for you</b></div></td>
+          <td>${specialFee(v)}</td></tr>`
+          : Number(v.delivery_fee_mvr) > 0 ? html`<tr><td>Delivery</td><td>${mvr(v.delivery_fee_mvr)}</td></tr>` : ""}
         <tr class="total"><td>Total</td><td>${mvr(v.total_mvr)}</td></tr>
         ${v.currency === "USD" ? html`<tr class="total"><td>You pay in USD</td><td>USD ${v.total_usd}</td></tr>` : ""}
       </table>
-      <p style="margin-top:var(--space-4)"><b>${v.fulfilment === "pickup" ? "Pickup" : "Delivery"}:</b> ${v.delivery_label}${v.time_label ? ` · ${v.time_label}` : ""}${v.bake_label ? ` · ${v.bake_label}` : ""}<br>
+      <p style="margin-top:var(--space-4)"><b>${v.fulfilment === "pickup" ? "Pickup" : "Delivery"}:</b> ${v.delivery_label}${v.time_label ? ` · ${v.time_label}` : ""}<br>
         <b>${v.fulfilment === "pickup" ? "For" : "To"}:</b> ${v.customer_name}, ${v.phone}
         ${v.boat ? html`<br>⛴ To the boat <b>${v.boat.name}</b>${v.boat.time ? ` at ${v.boat.time}` : ""}` : ""}
         ${v.map_url ? html`<br><a href="${v.map_url}" target="_blank" rel="noopener">📍 Your delivery pin</a>` : ""}
@@ -245,6 +247,9 @@ function wire() {
   }
 }
 
+/** Their own delivery fee, next to the normal one crossed out. */
+const specialFee = (v: View) => html`<s class="muted" style="white-space:nowrap" aria-label="Normal price ${mvr(v.delivery_fee_normal_mvr!)}">${mvr(v.delivery_fee_normal_mvr!)}</s> <b>${Number(v.delivery_fee_mvr) ? mvr(v.delivery_fee_mvr) : "Free"}</b>`;
+
 /** Cancel; for "change", the order form opens with the same buns, day and details filled in. */
 async function cancelOrder(change: boolean) {
   const v = view;
@@ -256,7 +261,7 @@ async function cancelOrder(change: boolean) {
     view = await api<View>("/cancel-order", { body: { t: token } });
     track("cancel", { o: v.public_id, change });
     if (change) {
-      store("alinabun.change", { date: v.delivery_date, items: v.items.filter((i) => !i.gift_no).map((i) => ({ product_id: i.product_id, qty: i.qty })), fulfilment: v.fulfilment, notes: v.notes, currency: v.currency, bake: v.bake });
+      store("alinabun.change", { date: v.delivery_date, items: v.items.filter((i) => !i.gift_no).map((i) => ({ product_id: i.product_id, qty: i.qty })), fulfilment: v.fulfilment, notes: v.notes, currency: v.currency });
       location.href = "/";
       return;
     }

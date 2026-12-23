@@ -170,7 +170,7 @@ async function orders(p: URLSearchParams) {
         <tr data-id="${o.public_id}">
           <td><b>${o.public_id}</b><div class="small muted">${when(o.created_at)}</div></td>
           <td>${o.customer_name}<div class="small muted">${o.phone}</div></td>
-          <td>${o.delivery_date}${o.bake_label ? html`<div class="small muted">${o.bake_label}</div>` : ""}</td>
+          <td>${o.delivery_date}</td>
           <td>${mvr(o.total_mvr)}<div class="small muted">${o.currency === "USD" ? `pays USD ${o.total_usd} · ` : ""}${o.total_buns} buns</div></td>
           <td>${chip(o.status)} ${o.fulfilment === "pickup" ? html`<span class="chip">pickup</span>` : ""} ${o.entered_by ? html`<span class="chip">by us</span>` : ""} ${o.cod ? html`<span class="chip">💵 cash</span>` : ""} ${o.test ? html`<span class="chip review">🧪 test</span>` : ""} ${o.credit ? html`<span class="chip">${o.given_away ? "🎁 given" : "📒 credit"}</span>` : ""} ${o.needs_review ? html`<span class="chip review">review</span>` : ""} ${String(o.on_telegram) === "false" ? html`<span class="chip review">not on Telegram</span>` : ""}</td>
         </tr>`)}
@@ -323,7 +323,7 @@ async function delivery() {
   await load();
 }
 
-// ── Pack: the day's orders as a kanban board. One lane per batch; columns New, Preparing, Packing, Out for delivery / Pickup, Delivered. ──
+// ── Pack: the day's orders as a kanban board. Columns New, Preparing, Packing, Out for delivery / Pickup, Delivered. ──
 
 type PackItem = { name: string; qty: number; free: boolean };
 type PackOrder = {
@@ -333,14 +333,12 @@ type PackOrder = {
   payment: "paid" | "free" | "checking" | "unpaid" | "cash" | "credit" | null; // null for cancelled ones
   cash_mvr: string | null; // cash on delivery: collect this
   cancelled: boolean; archived: boolean;
-  bake: string; bake_label: string;
   fulfilment: "delivery" | "pickup"; time: string | null; time_label: string;
   area: "Malé" | "Hulhumalé" | "Other" | "Boat" | "Pickup"; boat: string | null;
   address: string | null; notes: string | null; items: PackItem[];
   lat: number | null; lng: number | null; // the delivery pin (none for pickups and orders we entered)
   test: boolean; // 🧪 not real: don't bake or deliver
 };
-const LANES: [string, string, string][] = [["10:00", "☀️", "8 AM batch"], ["16:00", "🌇", "4 PM batch"]];
 const STAGES: [PackOrder["stage"], string][] = [["new", "New"], ["preparing", "Preparing"], ["packing", "Packing"], ["out", "Out for delivery / Pickup"], ["delivered", "Delivered"]];
 const PAY: Record<NonNullable<PackOrder["payment"]>, [string, string]> = {
   paid: ["✓ Paid", "ok"], free: ["🎁 Free", "free"], checking: ["Checking", "warn"], unpaid: ["Unpaid", "bad"], cash: ["💵 Cash", "warn"],
@@ -383,7 +381,7 @@ async function pack(date: string) {
   let problems: string[] = []; // failures of the last move or archive, one line each
   const selected = new Set<string>();
   const live = () => (orders ?? []).filter((o) => !o.archived);
-  const cardsIn = (bake: string, stage: string) => live().filter((o) => o.bake === bake && o.stage === stage);
+  const cardsIn = (stage: string) => live().filter((o) => o.stage === stage);
 
   async function load() {
     try {
@@ -449,12 +447,12 @@ async function pack(date: string) {
         ${o.cancelled ? html`<button class="pk-link" data-unpack="${o.public_id}">Unpacked ✓</button>` : ""}
       </div>`;
     };
-    const column = (bake: string, stage: string, label: string, cards: PackOrder[]) => html`
-      <div class="pk-col" data-bake="${bake}" data-stage="${stage}">
+    const column = (stage: string, label: string, cards: PackOrder[]) => html`
+      <div class="pk-col" data-stage="${stage}">
         <div class="pk-colhead"><b>${label}</b> <span class="pk-count">${cards.length}</span>
           <span class="pk-acts">
-            <button class="pk-link" data-selall="${bake}|${stage}">Select all</button>
-            ${stage === "delivered" && cards.length ? html`<button class="pk-link" data-archall="${bake}">Archive all</button>` : ""}
+            <button class="pk-link" data-selall="${stage}">Select all</button>
+            ${stage === "delivered" && cards.length ? html`<button class="pk-link" data-archall>Archive all</button>` : ""}
           </span></div>
         ${cards.length ? cards.map(card) : html`<p class="small muted pk-empty">Nothing here</p>`}
       </div>`;
@@ -462,17 +460,14 @@ async function pack(date: string) {
     render(board, html`
       ${notice}
       ${all.length ? html`
-      ${LANES.map(([bake, icon, name]) => {
-        const os = lv.filter((o) => o.bake === bake);
-        return html`<section class="pk-lane">
-          <h2 class="pk-lane-head">${icon} ${name} <span class="small muted">· ${plural(os.length, "order")} · ${plural(bunCount(os), "bun")}</span></h2>
-          ${os.length ? html`<div class="pk-cols">${STAGES.map(([stage, label]) => column(bake, stage, label, os.filter((o) => o.stage === stage)))}</div>`
-            : html`<p class="muted">No orders</p>`}
-        </section>`;
-      })}
+      <section class="pk-lane">
+        <h2 class="pk-lane-head">${plural(lv.length, "order")} <span class="small muted">· ${plural(bunCount(lv), "bun")}</span></h2>
+        ${lv.length ? html`<div class="pk-cols">${STAGES.map(([stage, label]) => column(stage, label, lv.filter((o) => o.stage === stage)))}</div>`
+          : html`<p class="muted">No orders</p>`}
+      </section>
       <details class="pk-arch-list"><summary>Archived (${all.length - lv.length})</summary>
         ${all.filter((o) => o.archived).map((o) => html`<div class="pk-arch-row">
-          <span class="grow small"><b>${o.public_id}</b> ${o.customer_name} · ${o.bake_label} · ${o.cancelled ? "Cancelled" : "Delivered"}</span>
+          <span class="grow small"><b>${o.public_id}</b> ${o.customer_name} · ${o.cancelled ? "Cancelled" : "Delivered"}</span>
           <button class="secondary pk-put" data-put-back="${o.public_id}">Put back</button></div>`)}
       </details>
       <section class="pk-panel" aria-label="Selection">
@@ -501,12 +496,11 @@ async function pack(date: string) {
     if (d.unpack) return archive([d.unpack]);
     if (d.putBack) return archive([d.putBack], false);
     if (d.selall !== undefined) {
-      const [bake, stage] = d.selall.split("|");
-      for (const o of cardsIn(bake, stage)) selected.add(o.public_id);
+      for (const o of cardsIn(d.selall)) selected.add(o.public_id);
       return draw();
     }
-    if (d.archall) {
-      const ids = cardsIn(d.archall, "delivered").map((o) => o.public_id);
+    if (d.archall !== undefined) {
+      const ids = cardsIn("delivered").map((o) => o.public_id);
       if (ids.length && confirm(`Archive ${plural(ids.length, "delivered order")}? You can put them back from the list below.`)) return archive(ids);
       return;
     }
@@ -534,16 +528,10 @@ async function pack(date: string) {
     board.querySelector<HTMLElement>(`.pk-card[data-id="${c.dataset.id}"]`)?.focus(); // redrawn, so focus the card again
   };
   // Drag and drop (computers). Phones use the buttons.
-  // A card stays in its batch: it can only be dropped in its own row's columns.
-  let dragBake = "";
-  const colOf = (e: DragEvent) => {
-    const col = (e.target as HTMLElement).closest<HTMLElement>(".pk-col");
-    return col?.dataset.bake === dragBake ? col : null;
-  };
+  const colOf = (e: DragEvent) => (e.target as HTMLElement).closest<HTMLElement>(".pk-col");
   board.ondragstart = (e) => {
     const c = (e.target as HTMLElement).closest<HTMLElement>(".pk-card");
     if (!c?.draggable) return;
-    dragBake = orders?.find((o) => o.public_id === c.dataset.id)?.bake ?? "";
     e.dataTransfer!.setData("text/plain", c.dataset.id!);
     e.dataTransfer!.effectAllowed = "move";
   };
@@ -573,8 +561,7 @@ async function pack(date: string) {
 /** An order taken by a manager (DM, phone, in person) or a giveaway. It holds buns like a customer order but never expires. */
 async function newOrder() {
   type Time = { value: string; label: string };
-  type Bake = { bake: string; label: string; available: boolean; products: Record<string, number>; delivery_times: Time[]; pickup_times: Time[] };
-  type Day = { date: string; label: string; kind: string; available: boolean; closed: boolean; bakes: Bake[] };
+  type Day = { date: string; label: string; kind: string; available: boolean; closed: boolean; products: Record<string, number>; delivery_times: Time[]; pickup_times: Time[] };
   const [{ products }, dd] = await Promise.all([api("/catalog"), api("/delivery-dates")]);
   const days = (dd.dates as Day[]).filter((d) => d.available);
   shell("orders", html`
@@ -585,7 +572,6 @@ async function newOrder() {
         <label class="suggest">Customer's name<input name="name" required maxlength="80" autocomplete="off"></label>
         <label class="suggest">Phone<input name="phone" type="tel" required placeholder="7xx xxxx" autocomplete="off"></label>
         <label>Day<select name="delivery_date">${days.map((d) => html`<option value="${d.date}">${d.label}${d.kind === "extras" ? " (extras)" : ""}</option>`)}</select></label>
-        <label>Batch<select name="bake"></select></label>
       </div>
       <div class="scroll"><table class="list" style="margin-top:var(--space-4)">
         <tr><th>Bun</th><th>Price</th><th>Left</th><th>How many</th></tr>
@@ -613,15 +599,10 @@ async function newOrder() {
   const items = () => rows().map((tr) => ({ product_id: tr.dataset.p!, qty: Number(tr.querySelector<HTMLInputElement>("[name=qty]")!.value || 0) })).filter((i) => i.qty > 0);
   const refresh = () => {
     const day = days.find((d) => d.date === f.delivery_date.value);
-    const bakes = day?.bakes ?? [], open = bakes.filter((b) => b.available), wasBake = f.bake.value;
-    render(f.bake, html`${bakes.map((b) => html`<option value="${b.bake}" ${b.available ? "" : "disabled"}>${b.label}${b.available ? "" : " (sold out)"}</option>`)}`);
-    f.bake.value = (open.find((b) => b.bake === wasBake) ?? open[0])?.bake ?? "";
-    const batch = bakes.find((b) => b.bake === f.bake.value);
-    render($("#no-err"), !days.length ? html`<div class="notice bad">No day is open for orders right now.</div>`
-      : !open.length ? html`<div class="notice bad">No batch is open on this day.</div>` : html``);
-    for (const tr of rows()) tr.querySelector(".left")!.textContent = String(batch?.products[tr.dataset.p!] ?? 0);
+    render($("#no-err"), !days.length ? html`<div class="notice bad">No day is open for orders right now.</div>` : html``);
+    for (const tr of rows()) tr.querySelector(".left")!.textContent = String(day?.products[tr.dataset.p!] ?? 0);
     const free = f.free.checked, deliv = f.fulfilment.value === "delivery";
-    const times = (deliv ? batch?.delivery_times : batch?.pickup_times) ?? [], was = f.time.value;
+    const times = (deliv ? day?.delivery_times : day?.pickup_times) ?? [], was = f.time.value;
     render(f.time, html`<option value="">No set time</option>${times.map((t) => html`<option value="${t.value}">${t.label}</option>`)}`);
     f.time.value = times.some((t) => t.value === was) ? was : "";
     $("#why").hidden = !free;
@@ -643,7 +624,7 @@ async function newOrder() {
     try {
       const deliv = f.fulfilment.value === "delivery";
       const r = await call("/admin/create-order", {
-        name: (f.elements.namedItem("name") as HTMLInputElement).value, phone: f.phone.value, delivery_date: f.delivery_date.value, bake: f.bake.value, items: items(), fulfilment: f.fulfilment.value, time: f.time.value || null,
+        name: (f.elements.namedItem("name") as HTMLInputElement).value, phone: f.phone.value, delivery_date: f.delivery_date.value, items: items(), fulfilment: f.fulfilment.value, time: f.time.value || null,
         ...(deliv ? { address: f.address.value || null, delivery_fee_mvr: f.fee.value } : {}),
         notes: f.notes.value || null, ...(f.free.checked ? { free: true, free_reason: f.free_reason.value } : f.cod.checked ? { cod: true } : {}),
       });
@@ -670,6 +651,8 @@ function customerSuggestions(f: HTMLFormElement) {
     const pick = (b: HTMLElement) => {
       (f.elements.namedItem("name") as HTMLInputElement).value = b.dataset.name!;
       f.phone.value = b.dataset.phone!;
+      f.fee.value = b.dataset.fee || f.fee.defaultValue; // their own Malé fee, if set
+      f.dispatchEvent(new Event("change"));
       close();
     };
     input.addEventListener("input", () => {
@@ -680,7 +663,7 @@ function customerSuggestions(f: HTMLFormElement) {
       timer = setTimeout(async () => {
         const { customers } = await call(`/admin/customer-search?q=${encodeURIComponent(term)}`).catch(() => ({ customers: [] }));
         if (mine !== seq) return; // typed on, or left the field
-        render(list, html`${customers.map((c: { name: string; phone: string }) => html`<button type="button" tabindex="-1" role="option" data-name="${c.name}" data-phone="${c.phone}"><b>${c.name}</b> <span class="muted">${c.phone}</span></button>`)}`);
+        render(list, html`${customers.map((c: { name: string; phone: string; fee_male_mvr: string | null }) => html`<button type="button" tabindex="-1" role="option" data-fee="${c.fee_male_mvr ?? ""}" data-name="${c.name}" data-phone="${c.phone}"><b>${c.name}</b> <span class="muted">${c.phone}</span></button>`)}`);
         list.hidden = !customers.length;
       }, 200);
     });
@@ -737,7 +720,7 @@ async function orderDetail(id: string) {
         ${o.boat.phone ? html`<a href="tel:${o.boat.phone}">Call the boat: ${o.boat.phone}</a> · ` : ""}<a href="${o.boat.followme}" target="_blank" rel="noopener">Track on FollowMe</a></div>` : ""}
       ${o.map_url ? html`<p><a class="btn" href="${o.map_url}" target="_blank" rel="noopener">📍 Open pin in Google Maps</a></p>` : ""}
       ${o.notes ? html`<p class="muted">Notes: ${o.notes}</p>` : ""}
-      <p class="small">${o.fulfilment === "pickup" ? "Pickup" : "Delivery"} <b>${o.delivery_date}</b>${o.time_label ? html` at <b>${o.time_label}</b>` : ""}${o.bake_label ? ` · ${o.bake_label}` : ""} · ${copyBtn(o.status_url, "Copy customer's order link")}</p>
+      <p class="small">${o.fulfilment === "pickup" ? "Pickup" : "Delivery"} <b>${o.delivery_date}</b>${o.time_label ? html` at <b>${o.time_label}</b>` : ""} · ${copyBtn(o.status_url, "Copy customer's order link")}</p>
     </div>
     <div class="card">
       <h2>🔔 Notifications</h2>
@@ -855,17 +838,13 @@ async function production(date: string) {
   const isToday = date === maleToday();
   const [r, lo, cat] = await Promise.all([call(`/admin/production?date=${date}`), isToday ? call("/admin/leftovers") : null, call("/admin/products")]);
   const onSale = (cat.products as { id: string; name: string; active: boolean; restock_at: string | null }[]).filter((p) => p.active);
-  type Bake = { bake: string; label: string; products: Row[] };
-  const bakes = r.bakes as Bake[];
+  const rows = r.products as Row[];
   const sum = (rows: Row[], k: keyof Row) => rows.reduce((a, p) => a + Number(p[k] ?? 0), 0);
   // Buns customers can still order as extras: what's baked (or planned, whichever is higher) and leftovers put on sale, minus all orders.
   const left = (p: Row) => Math.max(0, Math.max(p.planned ?? 0, p.baked) + p.leftover - p.preorders - p.extras);
-  const icon = (bake: string) => bake === "10:00" ? "☀️ " : bake === "16:00" ? "🌇 " : "";
-  const section = (b: Bake) => {
-    const rows = b.products, leftover = sum(rows, "leftover");
-    return html`<section style="margin-top:var(--space-5)">
-      <h3>${icon(b.bake)}${b.label}</h3>
-      <form class="bake-plan" data-bake="${b.bake}"><div class="scroll"><table class="list">
+  const leftover = sum(rows, "leftover");
+  const baking = html`<section style="margin-top:var(--space-5)">
+      <form id="plan"><div class="scroll"><table class="list">
         <tr><th>Bun</th><th>Baking</th><th>Baked</th>${leftover ? html`<th>Leftovers</th>` : ""}<th>Pre-orders</th><th>Extras sold</th><th>Extras left</th><th>Paid</th><th>Checking</th><th>Not paid</th></tr>
         ${rows.map((p) => html`<tr>
           <td>${p.product_name}</td>
@@ -878,11 +857,11 @@ async function production(date: string) {
       </table></div>
       <div class="row" style="margin-top:var(--space-3);flex-wrap:wrap">
         <button>Save baking plan</button>
-        <button type="button" class="secondary" data-soldout="${b.bake}">Everything sold out</button>
-        <span class="small muted grow">Same plan as the Telegram bot's /plan; Baked comes from /batch. Extras left = the higher of the two, minus all orders.</span>
+        <button type="button" class="secondary" id="soldout">Everything sold out</button>
+        <span class="small muted grow">For the whole day; same plan as the Telegram bot's /plan. Extras left = the higher of Baking and Baked, minus all orders.</span>
       </div></form>
-      <div data-msg="${b.bake}"></div>
-      <form class="bake-more" data-bake="${b.bake}" style="margin-top:var(--space-4)">
+      <div id="plan-msg"></div>
+      <form id="more" style="margin-top:var(--space-4)">
         <h3>Add buns just made</h3>
         <p class="small muted">How many more came out? They go on top of what's there now, so customers can order them straight away.</p>
         <div class="row" style="flex-wrap:wrap">
@@ -891,7 +870,6 @@ async function production(date: string) {
         </div>
       </form>
     </section>`;
-  };
   shell("production", html`
     <div class="filters">
       <label>Day<input type="date" id="d" value="${date}"></label>
@@ -899,26 +877,26 @@ async function production(date: string) {
     ${lo ? leftoversCard(lo) : ""}
     <form class="card" id="restock">
       <h3>Restock countdown</h3>
-      <p class="small muted">Tick the buns and say when they're back. Customers see a countdown on each one while it's sold out today.</p>
+      <p class="small muted">Making more? Tick the buns and say when they're ready, even while some are left. Customers see a countdown on each one today; the ones left stay on sale.</p>
       <div class="row" style="flex-wrap:wrap">
         ${onSale.map((p) => html`<label class="row" style="margin:0"><input type="checkbox" value="${p.id}" style="width:auto"> ${p.name}${p.restock_at && Date.parse(p.restock_at) > Date.now()
           ? html` <b class="small">⏳ ${new Date(p.restock_at).toLocaleTimeString("en-US", { timeZone: "Indian/Maldives", hour: "numeric", minute: "2-digit" })}</b>` : ""}</label>`)}
       </div>
       <div class="row" style="margin-top:var(--space-3);flex-wrap:wrap">
-        <label>Back in (minutes)<input name="minutes" type="number" min="1" max="720" step="1" value="40" style="max-width:100px"></label>
+        <label>Ready in (minutes)<input name="minutes" type="number" min="1" max="720" step="1" value="40" style="max-width:100px"></label>
         <button>Start countdown</button>
         <button type="button" class="secondary" id="restock-clear">Remove countdown</button>
       </div>
       <div id="restock-msg"></div>
     </form>
     <h2>${r.label}</h2>
-    <p>Deliveries: <b>${r.deliveries} of ${r.settings.delivery_max_orders}</b> · Pre-orders: <b>${bakes.reduce((a, b) => a + sum(b.products, "preorders"), 0)} of ${r.settings.preorder_max_buns}</b> buns
+    <p>Deliveries: <b>${r.deliveries} of ${r.settings.delivery_max_orders}</b> · Pre-orders: <b>${sum(rows, "preorders")} of ${r.settings.preorder_max_buns}</b> buns
       <span class="muted small">(limits are in Days → Ordering settings)</span></p>
-    ${bakes.map(section)}
+    ${baking}
     <div id="prod-msg"></div>
     <p class="small muted" style="margin-top:var(--space-3)">Paid = paid or delivered. Checking = waiting for the bank. Cancelled and rejected orders are left out.</p>`);
-  // Saved messages show under the batch they're about; the leftovers and day messages at the bottom.
-  const msg = (m: string, ok = false, bake = "") => render(bake ? app.querySelector<HTMLElement>(`[data-msg="${bake}"]`)! : $("#prod-msg"), html`<div class="notice ${ok ? "ok" : "bad"} small" style="margin-top:var(--space-3)">${m}</div>`);
+  // Plan messages show under the plan; the leftovers and day messages at the bottom.
+  const msg = (m: string, ok = false, at = "#prod-msg") => render($(at), html`<div class="notice ${ok ? "ok" : "bad"} small" style="margin-top:var(--space-3)">${m}</div>`);
   $<HTMLInputElement>("#d").onchange = (e) => go({ tab: "production", date: (e.target as HTMLInputElement).value });
   const restock = async (minutes: number | null) => {
     const product_ids = [...app.querySelectorAll<HTMLInputElement>("#restock input:checked")].map((i) => i.value);
@@ -960,57 +938,55 @@ async function production(date: string) {
       }
     };
   }
-  for (const b of bakes) {
-    const plan = app.querySelector<HTMLFormElement>(`form.bake-plan[data-bake="${b.bake}"]`)!;
-    plan.onsubmit = async (e) => {
-      e.preventDefault();
-      const lines = [...plan.querySelectorAll<HTMLInputElement>("input[type=number]")]
-        .filter((i) => i.value !== "").map((i) => ({ product_id: i.name, qty: Number(i.value) }));
-      if (!lines.length) return msg("Enter how many of each bun you're baking.", false, b.bake);
-      const short = b.products.find((p) => lines.some((l) => l.product_id === p.product_id && l.qty < p.preorders));
-      if (short && !confirm(`${short.product_name}: that's fewer than the ${short.preorders} pre-ordered. Save anyway?`)) return;
-      try {
-        await call("/admin/plan", { date, bake: b.bake, lines });
-        await production(date);
-        msg(`${b.label} plan saved.`, true, b.bake);
-      } catch (err) {
-        msg((err as Error).message, false, b.bake);
-      }
-    };
-    // Sold out: what was made = what was ordered (leftovers on sale count as made already), so nothing is left to order.
-    app.querySelector<HTMLButtonElement>(`[data-soldout="${b.bake}"]`)!.onclick = async () => {
-      const lines = b.products.filter((p) => p.linked).map((p) => ({ product_id: p.product_id, qty: Math.max(0, p.preorders + p.extras - p.leftover) }));
-      if (!confirm(`Set the ${b.label}'s baking numbers to what's sold (${lines.reduce((a, l) => a + l.qty, 0)} buns)? Customers can't order more from it.`)) return;
-      try {
-        await call("/admin/plan", { date, bake: b.bake, lines });
-        await production(date);
-        msg(`${b.label}: sold out.`, true, b.bake);
-      } catch (err) {
-        msg((err as Error).message, false, b.bake);
-      }
-    };
-    const more = app.querySelector<HTMLFormElement>(`form.bake-more[data-bake="${b.bake}"]`)!;
-    more.onsubmit = async (e) => {
-      e.preventDefault();
-      // On top of the higher of planned and baked: that's what the stock is counted from.
-      const lines = [...more.querySelectorAll<HTMLInputElement>("input[type=number]")]
-        .filter((i) => Number(i.value) > 0).map((i) => {
-          const p = b.products.find((x) => x.product_id === i.name)!;
-          return { product_id: i.name, qty: Math.max(p.planned ?? 0, p.baked) + Math.floor(Number(i.value)) };
-        });
-      if (!lines.length) return msg("Enter how many more of a bun you made.", false, b.bake);
-      try {
-        await call("/admin/plan", { date, bake: b.bake, lines });
-        // They're back: an old countdown mustn't show again if they sell out.
-        const back = onSale.filter((p) => p.restock_at && lines.some((l) => l.product_id === p.id)).map((p) => p.id);
-        if (isToday && back.length) await call("/admin/restock", { product_ids: back, minutes: null });
-        await production(date);
-        msg(`Added to the ${b.label}. Customers can order them now.`, true, b.bake);
-      } catch (err) {
-        msg((err as Error).message, false, b.bake);
-      }
-    };
-  }
+  const plan = $<HTMLFormElement>("#plan");
+  plan.onsubmit = async (e) => {
+    e.preventDefault();
+    const lines = [...plan.querySelectorAll<HTMLInputElement>("input[type=number]")]
+      .filter((i) => i.value !== "").map((i) => ({ product_id: i.name, qty: Number(i.value) }));
+    if (!lines.length) return msg("Enter how many of each bun you're baking.", false, "#plan-msg");
+    const short = rows.find((p) => lines.some((l) => l.product_id === p.product_id && l.qty < p.preorders));
+    if (short && !confirm(`${short.product_name}: that's fewer than the ${short.preorders} pre-ordered. Save anyway?`)) return;
+    try {
+      await call("/admin/plan", { date, lines });
+      await production(date);
+      msg("Baking plan saved.", true, "#plan-msg");
+    } catch (err) {
+      msg((err as Error).message, false, "#plan-msg");
+    }
+  };
+  // Sold out: what was made = what was ordered (leftovers on sale count as made already), so nothing is left to order.
+  $("#soldout").onclick = async () => {
+    const lines = rows.filter((p) => p.linked).map((p) => ({ product_id: p.product_id, qty: Math.max(0, p.preorders + p.extras - p.leftover) }));
+    if (!confirm(`Set the day's baking numbers to what's sold (${lines.reduce((a, l) => a + l.qty, 0)} buns)? Customers can't order more for that day.`)) return;
+    try {
+      await call("/admin/plan", { date, lines });
+      await production(date);
+      msg("Everything is sold out.", true, "#plan-msg");
+    } catch (err) {
+      msg((err as Error).message, false, "#plan-msg");
+    }
+  };
+  const more = $<HTMLFormElement>("#more");
+  more.onsubmit = async (e) => {
+    e.preventDefault();
+    // On top of the higher of planned and baked: that's what the stock is counted from.
+    const lines = [...more.querySelectorAll<HTMLInputElement>("input[type=number]")]
+      .filter((i) => Number(i.value) > 0).map((i) => {
+        const p = rows.find((x) => x.product_id === i.name)!;
+        return { product_id: i.name, qty: Math.max(p.planned ?? 0, p.baked) + Math.floor(Number(i.value)) };
+      });
+    if (!lines.length) return msg("Enter how many more of a bun you made.", false, "#plan-msg");
+    try {
+      await call("/admin/plan", { date, lines });
+      // They're back: an old countdown mustn't show again if they sell out.
+      const back = onSale.filter((p) => p.restock_at && lines.some((l) => l.product_id === p.id)).map((p) => p.id);
+      if (isToday && back.length) await call("/admin/restock", { product_ids: back, minutes: null });
+      await production(date);
+      msg("Added. Customers can order them now.", true, "#plan-msg");
+    } catch (err) {
+      msg((err as Error).message, false, "#plan-msg");
+    }
+  };
 }
 
 /** Today only: the last baking day's leftovers, counted like the Sales tab, to put on sale again at the same price. */
@@ -1345,7 +1321,9 @@ type Account = {
 };
 
 async function customers(sort: string) {
-  const [r, p, a] = await Promise.all([call(`/admin/customers?sort=${sort}`), call("/admin/push"), call("/admin/accounts")]);
+  const [r, p, a, cf] = await Promise.all([call(`/admin/customers?sort=${sort}`), call("/admin/push"), call("/admin/accounts"), call("/admin/customer-fees")]);
+  type Fees = { name: string | null; phone: string; male: string | null; hulhumale: string | null; hulhule: string | null };
+  const feeOf = (v: string | null) => v === null ? html`<span class="muted">Normal</span>` : mvr(v);
   shell("customers", html`
     <details class="card" open><summary><b>🙋 Accounts: ${a.accounts.length}</b></summary>
       <div class="scroll"><table class="list">
@@ -1360,6 +1338,23 @@ async function customers(sort: string) {
               ${c.credit_limit_mvr !== null || Number(c.owed_mvr) !== 0 ? html`<button class="pk-link" data-credit-pay="${c.id}">Record payment</button>` : ""}</div></td></tr>`)}
       </table></div>
       <p class="hint">Customers who signed up on the store's Account page (their number is proven on WhatsApp). While signed in, for orders on their own number, they can choose cash on delivery if it's on, and order on credit (pay later) while what they owe stays within their limit. We hear on Telegram when someone who owes orders more, or tries to go over.</p></details>
+    <details class="card" id="fees" open><summary><b>🚚 Custom delivery fees: ${cf.customers.length}</b></summary>
+      ${cf.customers.length ? html`<div class="scroll"><table class="list">
+        <tr><th>Name</th><th>Phone</th><th>Malé</th><th>Hulhumalé</th><th>Hulhulé</th><th></th></tr>
+        ${cf.customers.map((c: Fees) => html`<tr><td>${c.name ?? "—"}</td><td>${c.phone}</td><td>${feeOf(c.male)}</td><td>${feeOf(c.hulhumale)}</td><td>${feeOf(c.hulhule)}</td>
+          <td><button class="pk-link" data-fee-edit="${c.phone}">Change</button></td></tr>`)}
+      </table></div>` : ""}
+      <form id="fee-form">
+        <div class="filters">
+          <label>Phone<input name="phone" inputmode="tel" placeholder="7xx xxxx" required></label>
+          <label>Malé (MVR)<input name="male" inputmode="decimal" placeholder="Normal"></label>
+          <label>Hulhumalé (MVR)<input name="hulhumale" inputmode="decimal" placeholder="Normal"></label>
+          <label>Hulhulé (MVR)<input name="hulhule" inputmode="decimal" placeholder="Normal"></label>
+          <button>Save</button>
+        </div>
+        <div id="fee-msg"></div>
+      </form>
+      <p class="hint">Used whenever they order with this number. Leave a fee blank for the normal one; all blank removes the customer from this list.</p></details>
     <details class="card"><summary><b>🔔 Notifications on: ${p.customers.length}</b></summary>
       <div class="scroll"><table class="list">
         <tr><th>Name</th><th>Phone</th><th>Phones</th><th>Since</th><th>Latest order</th></tr>
@@ -1376,6 +1371,24 @@ async function customers(sort: string) {
       ${r.customers.map((c: Record<string, string>) => html`<tr><td>${c.phone}</td><td>${c.name}</td><td>${c.paid_orders}</td><td><b>${c.buns_bought}</b></td><td>${when(c.last_paid_at)}</td></tr>`)}
     </table></div>`);
   $<HTMLSelectElement>("#sort").onchange = (e) => go({ tab: "customers", sort: (e.target as HTMLSelectElement).value });
+  const ff = $<HTMLFormElement>("#fee-form"), field = (n: string) => ff.elements.namedItem(n) as HTMLInputElement;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-fee-edit]")) {
+    b.onclick = () => {
+      const c = cf.customers.find((x: Fees) => x.phone === b.dataset.feeEdit) as Fees;
+      field("phone").value = c.phone;
+      for (const k of ["male", "hulhumale", "hulhule"] as const) field(k).value = c[k] ?? "";
+      field("male").focus();
+    };
+  }
+  ff.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await call("/admin/customer-fees", Object.fromEntries(["phone", "male", "hulhumale", "hulhule"].map((k) => [k, field(k).value])));
+      await customers(sort);
+    } catch (err) {
+      render($("#fee-msg"), html`<div class="notice bad small">${(err as Error).message}</div>`);
+    }
+  };
   const byId = (id: string) => a.accounts.find((c: Account) => c.id === Number(id)) as Account;
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-credit-limit]")) {
     b.onclick = async () => {

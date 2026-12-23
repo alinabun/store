@@ -1,4 +1,4 @@
-// "/" — pick buns, a day, a batch and details; the server re-prices everything.
+// "/" — pick buns, a day and details; the server re-prices everything.
 import { $, api, forgetOrder, loadError, html, igLink, mvr, raw, rememberOrder, render, savedOrders, store } from "./lib.ts";
 import { type Pin, pinPicker } from "./map.ts";
 import { notifyFor } from "./push.ts";
@@ -6,18 +6,11 @@ import { flush, track } from "./track.ts";
 
 interface Product { id: string; name: string; description: string | null; price_mvr: string; image_url: string | null; thumb_url?: string | null; is_new?: boolean; restock_secs?: number | null }
 interface TimeOption { value: string; label: string }
-/** One of a day's two batches (8 AM, 4 PM). Its stock and times are the ones that count. */
-interface Bake {
-  bake: string; label: string; ready: string; ready_at: string; ready_now: boolean; ready_label: string;
-  available: boolean; left: number;
-  products: Record<string, number>; // buns of each kind still left in this batch
-  delivery_times: TimeOption[]; pickup_times: TimeOption[];
-}
 interface DeliveryDate {
   date: string; label: string; kind: "preorder" | "extras"; available: boolean; closed: boolean; left: number;
   products: Record<string, number>; // buns of each kind still available that day
   delivery_open: boolean;
-  bakes: Bake[];
+  delivery_times: TimeOption[]; pickup_times: TimeOption[];
 }
 interface Vessel { id: number; name: string; operator: string | null; vessel_type: string | null; location: string | null }
 
@@ -35,9 +28,10 @@ let cutoff = "6 pm"; // from the server's cutoff hour
 let minDelivery = 0; // buns; delivery needs at least this many (from the server)
 let usdRate = 0; // MVR per USD in hundredths (from the server); 0 = no USD option
 let pausedUntil: string | null = null; // "1 PM" while delivery is paused today (admin Days tab)
-let soldOutToday = false; // nothing left in either batch today, and not closed
+let opensAt = "08:00"; // from the server; no boat before it
+let soldOutToday = false; // nothing left today, and not closed
 let instagram = ""; // the handle, from the server
-const backAt = new Map<string, number>(); // when each sold-out bun is back (admin Production), on this phone's clock
+const backAt = new Map<string, number>(); // when more of a bun is ready (admin Production), on this phone's clock
 let fees = { male: "", hulhumale: "", hulhule: "" }; // MVR, from the server
 const signedIn = store<{ session: string }>("alinabun.session");
 // Admin's "Start a test order" opens /?test=<pass>: this tab's orders are test orders (fake bank, 🧪 everywhere) until it
@@ -73,12 +67,13 @@ async function load() {
     soldOutToday = r.today === "sold_out";
     instagram = r.instagram ?? "";
     fees = { male: r.delivery_fee_male_mvr, hulhumale: r.delivery_fee_outside_male_mvr, hulhule: r.delivery_fee_hulhule_mvr };
+    opensAt = r.opens_at ?? opensAt;
     backAt.clear();
     for (const p of products) if (p.restock_secs != null) backAt.set(p.id, Date.now() + p.restock_secs * 1000);
     usdRate = r.usd_rate ? Math.round(Number(r.usd_rate) * 100) : 0;
     const hr = Number(r.cutoff_hour);
     cutoff = `${hr % 12 || 12} ${hr < 12 ? "am" : "pm"}`;
-    $("#intro").textContent = `We serve from 8 AM to 11 PM and bake twice a day: the 8 AM batch and the 4 PM batch. Pre-order by ${cutoff} the day before; after that, order our extra buns while they last.`;
+    $("#intro").textContent = `We serve from 8 AM to 11 PM and bake throughout the day. Pre-order by ${cutoff} the day before; after that, order our extra buns while they last.`;
     // What this visitor saw on sale: the Visitors tab counts who came when buns were gone.
     track("menu", {
       today: r.today, open: dates.some((d) => d.available),
@@ -106,10 +101,6 @@ async function load() {
               <span>${d.label}${!d.available ? html`<small>${d.closed ? "Closed" : "Sold out"}</small>` : d.kind === "extras" ? html`<small>Extras</small>` : ""}</span></label>`)}
         </div>
         <p class="hint" id="day-hint"></p>
-
-        <h2 class="sub">Which batch?</h2>
-        <div class="bakes" role="radiogroup" aria-label="Batch" id="bakes"></div>
-        <div class="notice info bake-hint" id="bake-hint" hidden></div>
       </div>
 
       <div class="card menu-card">
@@ -231,10 +222,10 @@ async function load() {
     const id = b.dataset.id!;
     const total = [...qty.values()].reduce((a, n) => a + n, 0);
     const step = Number(b.dataset.step);
-    const bk = batch(), left = bk?.products[id] ?? 0, max = Math.min(MAX_PER_LINE, left), have = qty.get(id) ?? 0;
+    const d = day(), left = d?.products[id] ?? 0, max = Math.min(MAX_PER_LINE, left), have = qty.get(id) ?? 0;
     const next = Math.max(0, Math.min(max, have + step));
-    if (step > 0 && have >= left && left < MAX_PER_LINE) once(`want:${id}:${day()?.date}:${bk?.bake}`, "blocked", { why: left ? "too_many" : "sold_out", bun: id, date: day()?.date, bake: bk?.bake, left });
-    if (step > 0 && next > have) once(`add:${id}`, "add", { bun: id, date: day()?.date, bake: bk?.bake });
+    if (step > 0 && have >= left && left < MAX_PER_LINE) once(`want:${id}:${d?.date}`, "blocked", { why: left ? "too_many" : "sold_out", bun: id, date: d?.date, left });
+    if (step > 0 && next > have) once(`add:${id}`, "add", { bun: id, date: d?.date });
     if (step > 0 && total >= MAX_BUNS) return showError(`The most you can order at once is ${MAX_BUNS} buns.`);
     setCount(id, next);
     update();
@@ -245,20 +236,18 @@ async function load() {
     showError("");
     quoteFee();
   }).catch(() => render($("#map"), html`<div class="notice bad">The map didn't load. Please check your internet and refresh the page.</div>`));
-  // A tap on a day, batch or option that can't be chosen: what they wanted and couldn't have.
+  // A tap on a day or option that can't be chosen: what they wanted and couldn't have.
   $("#f").addEventListener("click", (e) => {
     const off = (e.target as Element).closest("label")?.querySelector<HTMLInputElement>("input:disabled");
     if (off?.name === "delivery_date") {
       once(`day:${off.value}`, "blocked", { why: dates.find((d) => d.date === off.value)?.closed ? "day_closed" : "day_sold_out", date: off.value });
     }
-    if (off?.name === "bake") once(`bake:${off.value}:${day()?.date}`, "blocked", { why: "batch_unavailable", date: day()?.date, bake: off.value });
     if (off?.name === "fulfilment") once(`f:${off.value}:${day()?.date}`, "blocked", { why: off.value === "delivery" ? "delivery_full" : "pickup_closed", date: day()?.date });
   });
   $("#name").closest(".card")!.addEventListener("focusin", () => track("start"), { once: true });
   $("#f").addEventListener("change", (e) => {
     const name = (e.target as HTMLInputElement).name;
-    if (name === "delivery_date") { refreshDay(); track("day", { date: day()?.date, bake: batch()?.bake }); }
-    if (name === "bake") { refreshBake(); track("day", { date: day()?.date, bake: batch()?.bake }); }
+    if (name === "delivery_date") { refreshDay(); track("day", { date: day()?.date }); }
     if (name === "fulfilment") refreshFulfilment();
     if (name === "deliver_to") refreshDeliverTo();
     if (name === "currency" || name === "payment") update();
@@ -269,6 +258,7 @@ async function load() {
   applyChange();
   wireBoatSearch();
   showSavedOrders();
+  $("#phone").addEventListener("change", quoteFee); // some customers have their own fee
   $("#clear").onclick = clearForm;
   $("#go").onclick = () => $("#submit").scrollIntoView({ behavior: "smooth", block: "center" });
   $<HTMLFormElement>("#f").onsubmit = submit;
@@ -320,7 +310,7 @@ function showSavedDetails(selected = 0) {
   };
 }
 
-/** Fill in who and where (never the buns, day, batch or times); null empties them. */
+/** Fill in who and where (never the buns, day or times); null empties them. */
 function applyDetails(d: Details | null) {
   $<HTMLInputElement>("#name").value = d?.name ?? "";
   $<HTMLInputElement>("#phone").value = d?.phone ?? "";
@@ -348,11 +338,8 @@ function clearForm() {
   $<HTMLTextAreaElement>("#notes").value = "";
   if (document.querySelector("#saved")) showSavedDetails(-1);
   applyDetails(null);
-  // The batch goes back to the first one on sale; its times follow.
-  const first = day()?.bakes.find((b) => b.available);
-  if (first) $<HTMLInputElement>(`input[name=bake][value="${first.bake}"]`).checked = true;
-  refreshBake();
-  $<HTMLSelectElement>("#delivery-time").value = batch()?.delivery_times[0]?.value === "asap" ? "asap" : "";
+  refreshDay();
+  $<HTMLSelectElement>("#delivery-time").value = day()?.delivery_times[0]?.value === "asap" ? "asap" : "";
   $<HTMLSelectElement>("#pickup-time").value = "";
   update();
 }
@@ -377,23 +364,18 @@ function setCount(id: string, n: number) {
   $(`#row-${id}`).classList.toggle("on", n > 0);
 }
 
-/** After "Change order": the cancelled order's day, batch, buns, delivery choice and notes, as far as they're still available. */
+/** After "Change order": the cancelled order's day, buns, delivery choice and notes, as far as they're still available. */
 function applyChange() {
-  const c = store<{ date: string; bake?: string; items: { product_id: string; qty: number }[]; fulfilment: string; notes: string | null; currency?: string }>("alinabun.change");
+  const c = store<{ date: string; items: { product_id: string; qty: number }[]; fulfilment: string; notes: string | null; currency?: string }>("alinabun.change");
   if (!c) return;
   store("alinabun.change", null);
   const dateRadio = document.querySelector<HTMLInputElement>(`input[name=delivery_date][value="${c.date}"]`);
   if (dateRadio && !dateRadio.disabled) dateRadio.checked = true;
   const fRadio = document.querySelector<HTMLInputElement>(`input[name=fulfilment][value="${c.fulfilment}"]`);
   if (fRadio && !fRadio.disabled) fRadio.checked = true;
-  refreshDay(); // the day's batches first; then the saved batch, if it's still on sale
-  const bRadio = c.bake ? document.querySelector<HTMLInputElement>(`input[name=bake][value="${c.bake}"]`) : null;
-  if (bRadio && !bRadio.disabled) {
-    bRadio.checked = true;
-    refreshBake();
-  }
+  refreshDay();
   for (const i of c.items) {
-    const n = Math.min(i.qty, MAX_PER_LINE, batch()?.products[i.product_id] ?? 0);
+    const n = Math.min(i.qty, MAX_PER_LINE, day()?.products[i.product_id] ?? 0);
     if (!products.some((p) => p.id === i.product_id) || !n) continue;
     setCount(i.product_id, n);
   }
@@ -428,78 +410,59 @@ async function showSavedOrders() {
 }
 
 const day = () => dates.find((d) => d.date === document.querySelector<HTMLInputElement>("input[name=delivery_date]:checked")?.value);
-/** The chosen batch: its stock and times are the ones that count. */
-const batch = () => day()?.bakes.find((b) => b.bake === document.querySelector<HTMLInputElement>("input[name=bake]:checked")?.value);
-
-/** The stock line on a batch tab. */
-const stockLine = (d: DeliveryDate | undefined, b: Bake) =>
-  !b.left ? "Sold out" : d?.kind === "extras" ? `${b.left} left` : b.left <= 10 ? `Only ${b.left} left` : "Pre-order";
-
-/** A new day: its batch tabs (keeping the chosen batch if it's still on sale), then that batch's limits and times. */
+/** A new day: what's left, and its times. */
 function refreshDay() {
   const d = day();
   $("#day-hint").textContent = !d ? "Sorry, nothing is available right now. Please check back later."
     : d.kind === "extras" ? `${d.label}: these are our extra buns, while they last.`
     : `Pre-order for ${d.label}. Orders close at ${cutoff} the day before.`;
-  const was = document.querySelector<HTMLInputElement>("input[name=bake]:checked")?.value;
-  const bakes = d?.bakes ?? [];
-  const pick = bakes.find((b) => b.bake === was && b.available) ?? bakes.find((b) => b.available);
-  render($("#bakes"), html`${bakes.map((b) => html`<label><input type="radio" name="bake" value="${b.bake}" ${b.available ? "" : "disabled"} ${b === pick ? "checked" : ""}>
-    <span><b>${b.label}</b><small>${b.ready_label}</small><small>${stockLine(d, b)}</small></span></label>`)}`);
-  refreshBake();
-}
-
-/** The chosen batch: when its buns come, what's left, and its times. */
-function refreshBake() {
-  const d = day(), b = batch();
-  const hint = $("#bake-hint");
-  render(hint, !d || !b ? html`` : b.ready_now ? html`Fresh from the ${b.label}, ready now.`
-    : d.date === today ? html`This batch comes out of the oven at <b>${b.ready}</b>. Delivery and pickup start from <b>${b.ready}</b>.`
-    : html`${d.label}, ${b.label}: delivery and pickup from <b>${b.ready}</b>.`);
-  hint.hidden = !d || !b;
   for (const p of products) {
-    const n = Math.min(MAX_PER_LINE, b?.products[p.id] ?? 0);
+    const n = Math.min(MAX_PER_LINE, d?.products[p.id] ?? 0);
     if ((qty.get(p.id) ?? 0) > n) setCount(p.id, n);
     $(`#row-${p.id}`).classList.toggle("soldout", n === 0);
     const pill = $(`#left-${p.id}`);
-    const back = n === 0 && d?.date === today && backAt.has(p.id);
+    const back = d?.date === today && comingBack(p.id, n);
     const text = n === 0 ? "Sold out" : d?.kind === "extras" || n <= 10 ? `${n} left` : ""; // 5 or fewer: in the warning colour
     pill.textContent = text;
     pill.className = `stock${n === 0 ? " bad" : n <= 5 ? " warn" : ""}`;
     pill.hidden = !text;
-    if (back) render(pill, html`Back <span data-back="${p.id}"></span>`);
+    if (back) render(pill, n ? html`${n} left ⏳ <span data-back="${p.id}" data-short></span>` : html`Back <span data-back="${p.id}"></span>`);
   }
-  // Sold out today: when each bun is back, if a manager set a countdown; else just where to ask, while we're open.
+  // Today: when more of each bun is ready, if a manager set a countdown (also while some are left); for ones sold out
+  // without a countdown, just where to ask, while we're open.
   const hour = new Date(Date.now() + 5 * 3_600_000).getUTCHours(); // Malé
-  const out = soldOutToday ? products : d?.date === today ? products.filter((p) => !b?.products[p.id]) : [];
-  const timed = out.filter((p) => backAt.has(p.id));
+  const out = soldOutToday ? products : d?.date === today ? products.filter((p) => !d.products[p.id]) : [];
+  const timed = soldOutToday || d?.date === today ? products.filter((p) => comingBack(p.id, soldOutToday ? 0 : d?.products[p.id] ?? 0)) : [];
   const restock = $("#restock");
-  restock.hidden = !out.length || (!timed.length && (hour < 8 || hour >= 23));
+  restock.hidden = !timed.length && (!out.length || hour < 8 || hour >= 23);
   render(restock, html`${soldOutToday ? "Today's buns are sold out. " : timed.length ? "" : "Some buns are sold out. "}${timed.map((p) =>
-    html`<div>⏳ <b>${p.name}</b> back <b data-back="${p.id}"></b></div>`)}${instagram
+    html`<div>⏳ ${out.includes(p) ? html`<b>${p.name}</b> back` : html`More <b>${p.name}</b>`} <b data-back="${p.id}"></b></div>`)}${instagram
     ? html`Questions? <a href="${igLink(instagram)}" target="_blank" rel="noopener">DM us on Instagram</a>.` : ""}`);
   tick();
-  // Deliveries are capped per day; when full, only pickup is offered. Pickup follows the batch's times.
+  // Deliveries are capped per day; when full, only pickup is offered.
   const radio = document.querySelector<HTMLInputElement>("input[name=fulfilment][value=delivery]")!;
   const pickupRadio = document.querySelector<HTMLInputElement>("input[name=fulfilment][value=pickup]")!;
   radio.disabled = !!d && !d.delivery_open;
-  pickupRadio.disabled = !!d && !b?.pickup_times.length; // after this batch's last pickup time
+  pickupRadio.disabled = !!d && !d.pickup_times.length; // after today's last pickup time
   $("#delivery-full").textContent = radio.disabled ? "Full that day" : "";
   $("#pickup-closed").textContent = pickupRadio.disabled ? "Closed for today" : "";
   if (radio.disabled) pickupRadio.checked = true;
   else if (pickupRadio.disabled) radio.checked = true;
-  fillTimes($<HTMLSelectElement>("#delivery-time"), b?.delivery_times ?? [], "asap");
-  fillTimes($<HTMLSelectElement>("#pickup-time"), b?.pickup_times ?? []);
-  $<HTMLInputElement>("#boat-time").min = b?.ready_at ?? ""; // a boat can't come before the batch is ready
+  fillTimes($<HTMLSelectElement>("#delivery-time"), d?.delivery_times ?? [], "asap");
+  fillTimes($<HTMLSelectElement>("#pickup-time"), d?.pickup_times ?? []);
+  $<HTMLInputElement>("#boat-time").min = opensAt;
   refreshFulfilment();
   update();
 }
+
+/** Whether to count down to more of a bun: while it's sold out also a little past its time ("any minute"). */
+const comingBack = (id: string, left: number) => backAt.has(id) && (!left || backAt.get(id)! > Date.now());
 
 /** The restock countdowns, every second. */
 function tick() {
   for (const el of document.querySelectorAll<HTMLElement>("[data-back]")) {
     const s = Math.ceil(((backAt.get(el.dataset.back!) ?? 0) - Date.now()) / 1000), two = (n: number) => String(n).padStart(2, "0");
-    el.textContent = s <= 0 ? "any minute: refresh to check" : `in ${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
+    el.textContent = s <= 0 ? ("short" in el.dataset ? "soon" : "any minute: refresh to check") : `${"short" in el.dataset ? "" : "in "}${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)}`;
   }
 }
 setInterval(tick, 1000);
@@ -535,13 +498,17 @@ function refreshDeliverTo() {
 }
 
 /** The server decides the fee (Malé, Hulhumalé or Hulhulé); show it and add it to the total. */
+let quotes = 0;
 async function quoteFee() {
   if (!pin) return;
+  const mine = ++quotes;
   try {
-    const r = await api<{ fee_mvr: string; area: string }>(`/delivery-fee?lat=${pin.lat}&lng=${pin.lng}`);
+    const r = await api<{ fee_mvr: string; area: string }>("/delivery-fee", { body: { lat: pin.lat, lng: pin.lng, phone: $<HTMLInputElement>("#phone").value } });
+    if (mine !== quotes) return; // the pin or phone changed meanwhile
     fee = Math.round(Number(r.fee_mvr) * 100);
     $("#fee-status").textContent = `Delivery to ${r.area} by gaadiya: ${mvr(r.fee_mvr)}.`;
   } catch (e) {
+    if (mine !== quotes) return;
     $("#fee-status").textContent = (e as Error).message; // e.g. outside the delivery area
     // Where we don't deliver yet, to about 1 km (the server rounds it too).
     if ((e as { status?: number }).status) track("blocked", { why: "pin", m: (e as Error).message, lat: Math.round(pin.lat * 100) / 100, lng: Math.round(pin.lng * 100) / 100 });
@@ -593,8 +560,7 @@ function update() {
   const withFee = fulfilment() === "delivery" && buns ? fee : 0;
   // Same rounding as the server (rules.ts usdTotal); the server's total is the one that counts.
   const usd = currency() === "USD" ? ` = USD ${(Math.ceil(((laari + withFee) * 2) / usdRate) / 2).toFixed(2)}` : "";
-  const bk = batch();
-  $("#sum").textContent = buns ? `${buns} bun${buns > 1 ? "s" : ""} · ${mvr((laari + withFee) / 100)}${withFee ? " incl. delivery" : ""}${usd}${bk ? ` · ${bk.label}` : ""}` : "No buns yet";
+  $("#sum").textContent = buns ? `${buns} bun${buns > 1 ? "s" : ""} · ${mvr((laari + withFee) / 100)}${withFee ? " incl. delivery" : ""}${usd}` : "No buns yet";
   const hint = document.querySelector<HTMLElement>("#usd-hint");
   if (hint) hint.hidden = currency() !== "USD";
   // Cash is always MVR.
@@ -628,14 +594,12 @@ async function submit(e: SubmitEvent) {
   const items = [...qty].filter(([, n]) => n > 0).map(([product_id, qty]) => ({ product_id, qty }));
   const get = (k: string) => String(f.get(k) ?? "").trim();
   const date = dates.find((d) => d.date === get("delivery_date"));
-  const bk = batch();
   if (!items.length) return showError("Please choose at least one bun.");
   if (!date) return showError("Please pick a delivery day.");
-  if (!bk) return showError("Please pick a batch.");
   const buns = items.reduce((a, i) => a + i.qty, 0);
-  if (buns > bk.left) return showError(`Only ${bk.left} buns are left in the ${bk.label} for ${date.label}. Please order fewer or pick another batch or day.`);
-  const over = items.find((i) => i.qty > (bk.products[i.product_id] ?? 0));
-  if (over) return showError(`Only ${bk.products[over.product_id] ?? 0} ${products.find((p) => p.id === over.product_id)?.name} left in the ${bk.label} for ${date.label}.`);
+  if (buns > date.left) return showError(`Only ${date.left} buns are left for ${date.label}. Please order fewer or pick another day.`);
+  const over = items.find((i) => i.qty > (date.products[i.product_id] ?? 0));
+  if (over) return showError(`Only ${date.products[over.product_id] ?? 0} ${products.find((p) => p.id === over.product_id)?.name} left for ${date.label}.`);
   if (fulfilment() === "delivery" && buns < minDelivery) {
     return showError(`Delivery is for orders of ${minDelivery} buns or more. Please add more buns, or choose pickup.`);
   }
@@ -644,7 +608,7 @@ async function submit(e: SubmitEvent) {
   const toBoat = fulfilment() === "delivery" && deliverTo() === "boat";
   if (toBoat && !boat) return showError("Please search for your boat and pick it from the list.");
   if (toBoat && !$<HTMLInputElement>("#boat-time").value) return showError("Please say what time the boat will be there.");
-  if (toBoat && $<HTMLInputElement>("#boat-time").value < bk.ready_at) return showError(`The ${bk.label} is ready at ${bk.ready}. Please pick a later time for the boat.`);
+  if (toBoat && $<HTMLInputElement>("#boat-time").value < opensAt) return showError("We open at 8 AM. Please pick a later time for the boat.");
   const time = fulfilment() === "pickup" ? $<HTMLSelectElement>("#pickup-time").value : toBoat ? "" : $<HTMLSelectElement>("#delivery-time").value;
   if (!toBoat && !time) return showError(fulfilment() === "pickup" ? "Please choose what time you'll come." : "Please choose a delivery time.");
   if (fulfilment() === "delivery" && !pin) {
@@ -653,7 +617,7 @@ async function submit(e: SubmitEvent) {
   }
 
   track("submit", {
-    date: date.date, kind: date.kind, bake: bk.bake, buns, items: Object.fromEntries(items.map((i) => [i.product_id, i.qty])), f: fulfilment(), boat: toBoat,
+    date: date.date, kind: date.kind, buns, items: Object.fromEntries(items.map((i) => [i.product_id, i.qty])), f: fulfilment(), boat: toBoat,
     time, cur: currency(), pay: payment(), saved: !!document.querySelector<HTMLSelectElement>("#saved")?.value,
   });
   const btn = $<HTMLButtonElement>("#submit");
@@ -662,7 +626,7 @@ async function submit(e: SubmitEvent) {
   try {
     const r = await api<{ status_token: string; public_id: string }>("/create-order", {
       body: { name: get("name"), phone: get("phone"), fulfilment: fulfilment(), ...(fulfilment() === "delivery" && pin ? { lat: pin.lat, lng: pin.lng, address: get("address") || null } : {}),
-        ...(toBoat ? { vessel_id: boat!.id, boat_time: $<HTMLInputElement>("#boat-time").value } : { time }), notes: get("notes") || null, delivery_date: date.date, bake: bk.bake, items, currency: currency(),
+        ...(toBoat ? { vessel_id: boat!.id, boat_time: $<HTMLInputElement>("#boat-time").value } : { time }), notes: get("notes") || null, delivery_date: date.date, items, currency: currency(),
         ...(payment() !== "bank" ? { payment: payment(), session: signedIn!.session } : {}), ...(testPass ? { test_pass: testPass } : {}) },
     });
     rememberDetails({ name: get("name"), phone: get("phone"), fulfilment: fulfilment(), deliverTo: deliverTo(), address: fulfilment() === "delivery" ? get("address") : "", pin: fulfilment() === "delivery" ? pin : null, boat: toBoat ? boat : null });
