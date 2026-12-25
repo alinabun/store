@@ -1,5 +1,6 @@
 // "/admin/" — managers. Supabase Auth email + password (no sign-up); every call carries the JWT
 // and the store function checks it against store.managers.
+import { dispatchBoard, sendWithGaadiya } from "./dispatch.ts";
 import { uploadTo } from "./image.ts";
 import { $, api, copyBtn, html, mvr, raw, type Raw, render, store } from "./lib.ts";
 import { baseMap, type Pin, pinPicker } from "./map.ts";
@@ -95,7 +96,7 @@ addEventListener("popstate", () => route());
 function shell(tab: string, body: Raw) {
   render(app, html`
     <nav class="tabs">
-      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
+      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["dispatch", "Dispatch"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
         html`<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)}
       <button class="secondary" id="out" style="margin-left:auto">Sign out</button>
     </nav>
@@ -105,6 +106,14 @@ function shell(tab: string, body: Raw) {
 }
 
 async function route() {
+  if (import.meta.env.VITE_LOCAL_QUOTE === "yes") {
+    try {
+      await dispatchBoard((path,body)=>api(path,{body}),(_,content)=>render(app,content),maleToday());
+    } catch {
+      render(app,html`<p class="notice warn">Open the private Gaadiya launch file on your Mac to sign in.</p>`);
+    }
+    return;
+  }
   if (!session) return showLogin();
   // This phone is ours: the tracker on our three sites leaves out phones with this cookie (track.ts).
   document.cookie = `ab_staff=1; max-age=${400 * 86400}; path=/; samesite=lax${location.hostname.endsWith("alinabun.com") ? "; domain=alinabun.com; secure" : ""}`;
@@ -115,6 +124,7 @@ async function route() {
     switch (p.get("tab")) {
       case "pack": return await pack(p.get("date") || maleToday());
       case "delivery": return await delivery();
+      case "dispatch": return await dispatchBoard(call, shell, p.get("date") || maleToday(), p.get("find") || "");
       case "sales":
         switch (p.get("view")) {
           case "profit": return await profit();
@@ -379,13 +389,20 @@ async function pack(date: string) {
   const board = $("#board");
   let orders: PackOrder[] | null = null; // null until the first load works
   let problems: string[] = []; // failures of the last move or archive, one line each
+  let sent = new Map<string, { state: string; data: { driver?: { name: string; phone: string } } }>(); // Gaadiya deliveries by order
+  let size = "small", sending = false;
   const selected = new Set<string>();
   const live = () => (orders ?? []).filter((o) => !o.archived);
   const cardsIn = (stage: string) => live().filter((o) => o.stage === stage);
 
   async function load() {
     try {
-      orders = (await call<{ orders: PackOrder[] }>(`/admin/pack?date=${date}`)).orders;
+      const [p, d] = await Promise.all([
+        call<{ orders: PackOrder[] }>(`/admin/pack?date=${date}`),
+        call(`/admin/dispatch?date=${date}`).catch(() => null), // packing works without Gaadiya
+      ]);
+      orders = p.orders;
+      if (d) sent = new Map(d.rows.filter((j: { state: string }) => !["ready", "preparing", "quoted", "failed", "cancelled"].includes(j.state)).map((j: { key: string }) => [j.key, j]));
       const on = new Set(live().map((o) => o.public_id));
       for (const id of selected) if (!on.has(id)) selected.delete(id); // keep the selection for cards still here
     } catch (e) {
@@ -412,6 +429,22 @@ async function pack(date: string) {
     // Preparing (and a pickup moved to Ready) also tells customers with notifications on; their order page shows it too.
     await doAct("/admin/pack-move", { ids: todo, stage });
   }
+  const canSend = (o: PackOrder) => o.fulfilment === "delivery" && !o.cancelled && ["preparing", "packing", "out"].includes(o.stage) && !sent.has(o.public_id);
+  async function send() {
+    if (sending) return;
+    sending = true;
+    draw();
+    let failed: string[];
+    try {
+      failed = await sendWithGaadiya(call, date, live().filter((o) => selected.has(o.public_id) && canSend(o)), size);
+    } catch (e) {
+      failed = [(e as Error).message];
+    }
+    sending = false;
+    await load();
+    problems = [...failed, ...problems];
+    draw();
+  }
   const archive = (ids: string[], archived = true) => doAct("/admin/pack-archive", { ids, archived });
   function pick(id: string) {
     if (selected.has(id)) selected.delete(id);
@@ -429,10 +462,11 @@ async function pack(date: string) {
     const picked = lv.filter((o) => selected.has(o.public_id));
     const dayCards = lv.filter((o) => !o.cancelled);
     const one = picked.length === 1 ? picked[0] : null;
+    const sendable = picked.filter(canSend).length;
 
     const card = (o: PackOrder) => {
       const sel = selected.has(o.public_id), done = o.stage === "delivered";
-      const [label, tone] = payBadge(o);
+      const [label, tone] = payBadge(o), g = sent.get(o.public_id);
       const where = o.fulfilment === "pickup" ? (done ? "Picked up" : `Pickup ${o.time_label}`)
         : o.boat ? `Boat ${o.time_label} · ${o.boat}` : `${o.time_label} · ${o.area}`;
       const items = o.items.filter((i) => i.qty > 0).map((i) => `${i.name} ${i.qty}${i.free ? " free" : ""}`).join(", ");
@@ -444,6 +478,7 @@ async function pack(date: string) {
         ${o.eta && !done ? html`<div class="small"><b>Promised ${o.eta.from}–${o.eta.to}</b></div>` : ""}
         <div class="small muted">${plural(bunCount([o]), "bun")}${items ? ` · ${items}` : ""}</div>
         <div class="small muted">${o.public_id}</div>
+        ${g ? html`<div class="small"><b>Gaadiya: ${g.state.replaceAll("_", " ")}</b>${g.data.driver ? ` · ${g.data.driver.name} ${g.data.driver.phone}` : ""}</div>` : ""}
         ${o.cancelled ? html`<button class="pk-link" data-unpack="${o.public_id}">Unpacked ✓</button>` : ""}
       </div>`;
     };
@@ -488,6 +523,13 @@ async function pack(date: string) {
           ${STAGES.map(([stage, label]) => html`<button class="${stage === "delivered" ? "deliver" : "secondary"}" data-move="${stage}">${label}</button>`)}
           <button class="archive" data-archive-sel>Archive</button>
         </div>` : ""}
+        ${sendable ? html`<div class="row" style="flex-wrap:wrap;margin-top:var(--space-2)">
+          <button data-send ${sending ? "disabled" : ""}>${sending ? "Sending…" : `Send ${sendable} with Gaadiya`}</button>
+          <select id="gsize" aria-label="Size of each delivery" style="width:auto" ${sending ? "disabled" : ""}>
+            ${[["small", "Up to 1 kg each"], ["medium", "Up to 5 kg each"], ["large", "Up to 10 kg each"], ["xlarge", "Up to 50 kg each"]].map(([v, l]) =>
+              html`<option value="${v}" ${v === size ? "selected" : ""}>${l}</option>`)}
+          </select></div>` : ""}
+        ${picked.some((o) => sent.has(o.public_id)) ? html`<div class="small"><a href="?tab=dispatch&date=${date}">Track or cancel in Dispatch →</a></div>` : ""}
       </section>` : html`<p class="muted">No orders for this day.</p>`}`);
   }
 
@@ -510,6 +552,11 @@ async function pack(date: string) {
     }
     if (d.move) return move([...selected], d.move);
     if (d.archiveSel !== undefined) return archive([...selected]);
+    if (d.send !== undefined) return send();
+  };
+  board.onchange = (e) => {
+    const t = e.target as HTMLSelectElement;
+    if (t.id === "gsize") size = t.value;
   };
   board.onclick = (e) => {
     const t = e.target as HTMLElement;
@@ -710,6 +757,7 @@ async function orderDetail(id: string) {
       ? " The buns are held until you mark it paid or cancel it; it doesn't expire. The customer can also pay with the link below." : ""}</div>` : ""}
     <div class="card">
       <h2>Actions</h2>
+      ${o.fulfilment === "delivery" ? html`<a href="?tab=dispatch&date=${o.delivery_date}&find=${encodeURIComponent(o.public_id)}">Dispatch, track or pay driver →</a>` : ""}
       <div class="actions">${o.actions.length ? o.actions.map((a: string) => html`<button data-action="${a}" class="${a === "cancel" || a === "reject_order" ? "secondary" : ""}">${ACTION_LABELS[a]}</button>`) : html`<span class="muted">None</span>`}</div>
       <div id="act-err"></div>
     </div>
@@ -1190,6 +1238,12 @@ async function newInvoice() {
           <td><input name="free" type="number" min="0" step="1" value="0" style="max-width:80px"></td></tr>`)}
       </table></div>
       <p class="hint">Free = listed on the invoice at no charge.</p>
+      <div id="extras"></div>
+      <button type="button" class="secondary" id="add-extra" style="margin-top:var(--space-2)">+ Add a charge</button>
+      <p class="hint">For anything else on the bill, like a delivery fee.</p>
+      <label>Discount on the whole bill <span class="muted">(optional)</span>
+        <span class="row"><input name="discount" inputmode="decimal" placeholder="0" style="max-width:120px">
+          <select name="discount_unit" aria-label="Discount in" style="width:auto"><option value="mvr">MVR</option><option value="pct">%</option></select></span></label>
       <label>Notes <span class="muted">(optional, printed on the invoice)</span><textarea name="notes" maxlength="500"></textarea></label>
       <div class="notice info" id="sum" style="margin-top:var(--space-4)"></div>
       <div id="inv-err"></div>
@@ -1204,6 +1258,21 @@ async function newInvoice() {
     free: Number(tr.querySelector<HTMLInputElement>("[name=free]")!.value || 0),
   }));
   const shop = () => f.kind.value === "shop";
+  const extras = () => [...f.querySelectorAll<HTMLElement>(".extra")].map((d) => ({
+    label: d.querySelector<HTMLInputElement>("[name=extra_label]")!.value.trim(),
+    amount: d.querySelector<HTMLInputElement>("[name=extra_amount]")!.value.trim(),
+  }));
+  $("#add-extra").onclick = () => {
+    const d = document.createElement("div");
+    d.className = "row extra";
+    d.style.marginTop = "var(--space-2)";
+    render(d, html`<input name="extra_label" class="grow" style="min-width:0" maxlength="60" aria-label="Charge" placeholder="e.g. Packaging" value="${extras().length ? "" : "Delivery fee"}">
+      <input name="extra_amount" inputmode="decimal" style="max-width:100px" aria-label="Amount (MVR)" placeholder="MVR">
+      <button type="button" class="secondary" aria-label="Remove this charge">✕</button>`);
+    d.querySelector("button")!.onclick = () => { d.remove(); sum(); };
+    $("#extras").append(d);
+    d.querySelector<HTMLInputElement>(extras().length > 1 ? "[name=extra_label]" : "[name=extra_amount]")!.focus();
+  };
   const sum = () => {
     $("#margin-field").style.display = shop() ? "" : "none";
     $("#to-label").textContent = shop() ? "Shop" : "Bill to";
@@ -1214,7 +1283,11 @@ async function newInvoice() {
       sold += l.sold; free += l.free;
       sales += laari(l.unit_price) * l.sold; due += (laari(l.unit_price) - m) * l.sold;
     }
-    render($("#sum"), !shop() ? html`${sold} paid, ${free} free · <b>Total ${mvr(sales / 100)}</b>` : html`${sold} sold, ${free} free · Sales ${mvr(sales / 100)} · Shop keeps ${mvr((sales - due) / 100)} · <b>Shop pays us ${mvr(due / 100)}</b>`);
+    const keeps = sales - due, more = extras().reduce((s, e) => s + (laari(e.amount) || 0), 0), d = laari(f.discount.value) || 0;
+    due += more;
+    const off = f.discount_unit.value === "pct" ? Math.round(due * d / 10000) : d;
+    const parts = html`${more ? ` · Charges ${mvr(more / 100)}` : ""}${off ? ` · Discount − ${mvr(off / 100)}` : ""}`;
+    render($("#sum"), !shop() ? html`${sold} paid, ${free} free${parts} · <b>Total ${mvr((due - off) / 100)}</b>` : html`${sold} sold, ${free} free · Sales ${mvr(sales / 100)} · Shop keeps ${mvr(keeps / 100)}${parts} · <b>Shop pays us ${mvr((due - off) / 100)}</b>`);
   };
   f.addEventListener("input", sum);
   sum();
@@ -1226,6 +1299,8 @@ async function newInvoice() {
       const r = await call("/admin/invoice", {
         kind: f.kind.value, shop_name: f.shop_name.value, invoice_date: f.invoice_date.value, shop_margin_mvr: f.margin.value,
         notes: f.notes.value || null, lines: read().filter((l) => l.sold + l.free > 0),
+        extras: extras().filter((e) => e.label || e.amount),
+        discount: Number(f.discount.value || 0) === 0 ? null : { value: f.discount.value, unit: f.discount_unit.value },
       });
       go({ invoice: r.number });
     } catch (err) {
@@ -1239,6 +1314,10 @@ async function invoiceView(number: string) {
   const v = await call(`/admin/invoice?id=${encodeURIComponent(number)}`);
   const fmtDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
   const margin = laari(v.shop_margin_mvr);
+  const off = laari(v.totals.discount) > 0;
+  const extraRows = html`${v.extras.map((e: { label: string; amount_mvr: string }) => html`<tr><td>${e.label}</td><td>${mvr(e.amount_mvr)}</td></tr>`)}
+        ${off ? html`${v.extras.length ? html`<tr><td>Subtotal</td><td>${mvr(v.totals.subtotal)}</td></tr>` : ""}
+        <tr><td>Discount${v.discount_pct ? ` (${Number(v.discount_pct)}%)` : ""}</td><td>− ${mvr(v.totals.discount)}</td></tr>` : ""}`;
   shell("invoices", html`
     <div class="row no-print" style="flex-wrap:wrap;margin-bottom:var(--space-4)">
       <button class="secondary" id="back">← Invoices</button>
@@ -1264,6 +1343,8 @@ async function invoiceView(number: string) {
       <table class="items" style="margin-top:var(--space-4);max-width:340px;margin-left:auto">
         <tr><td>Buns</td><td>${v.totals.sold}</td></tr>
         ${v.totals.free ? html`<tr><td>Free buns</td><td>${v.totals.free}</td></tr>` : ""}
+        ${v.extras.length || off ? html`<tr><td>Buns total</td><td>${mvr(v.totals.sales)}</td></tr>` : ""}
+        ${extraRows}
         <tr class="total"><td>Amount due</td><td>${mvr(v.totals.due)}</td></tr>
       </table>` : html`<div class="scroll"><table class="list">
         <tr><th>Bun</th><th>Sold</th><th>Price</th><th>Shop keeps</th><th style="text-align:right">Amount</th></tr>
@@ -1278,6 +1359,7 @@ async function invoiceView(number: string) {
         ${v.totals.free ? html`<tr><td>Free buns</td><td>${v.totals.free}</td></tr>` : ""}
         <tr><td>Sales</td><td>${mvr(v.totals.sales)}</td></tr>
         <tr><td>Shop's profit (${mvr(v.shop_margin_mvr)} per bun sold)</td><td>− ${mvr(v.totals.shop_share)}</td></tr>
+        ${extraRows}
         <tr class="total"><td>Amount due</td><td>${mvr(v.totals.due)}</td></tr>
       </table>`}
       ${v.notes ? html`<p style="margin-top:var(--space-4)">${v.notes}</p>` : ""}
@@ -1697,7 +1779,7 @@ async function profit() {
     <div class="card"><h3>Week by week</h3>${periodTable(r.weeks, "Week")}</div>
     <div class="card"><h3>Month by month</h3>${periodTable(r.months, "Month")}</div>
     ${m0 ? html`<div class="card"><h3>Where the money went · ${m0.label}</h3>${catBars(m0.by_category, m0.spent)}</div>` : ""}
-    <p class="small muted">Sales are paid orders without delivery fees, plus paid shop invoices. Spent is everything posted
+    <p class="small muted">Sales are paid orders without delivery fees, plus paid invoices (with their extra charges and discounts). Spent is everything posted
       in the expenses chat, on the day it was posted. Food used is what the buns made should have used, from the recipes at
       today's prices: food bought above it is stock on the shelf, or waste. USD payments are left out.</p>`);
 }

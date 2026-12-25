@@ -111,3 +111,33 @@
     text-align: center;
   }
 }
+
+@keyframes dispatch-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes dispatch-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+.dispatch .search-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-raised);
+}
+.dispatch .search-spinner {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--dark-roast);
+  border-radius: 50%;
+  animation: dispatch-spin .8s linear infinite;
+}
+.dispatch .search-pulse {
+  animation: dispatch-pulse 1.4s ease-in-out infinite;
+}
