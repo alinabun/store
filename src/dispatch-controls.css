@@ -141,3 +141,12 @@
 .dispatch .search-pulse {
   animation: dispatch-pulse 1.4s ease-in-out infinite;
 }
+
+/* --- driver chat --- */
+.driver-chat { max-height: 45vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }
+.driver-chat p { margin: 0; max-width: 85%; padding: 8px 12px; border-radius: 9px; overflow-wrap: anywhere; }
+.driver-chat .theirs { align-self: flex-start; background: var(--surface); }
+.driver-chat .ours { align-self: flex-end; background: var(--dark-roast); color: var(--text-inverse); }
+.driver-chat .ours .small { color: inherit; opacity: .8; }
+.driver-say { display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-3); }
+.driver-say label { flex: 1; margin: 0; }

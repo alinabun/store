@@ -24,6 +24,8 @@ let pin: Pin | null = null;
 let pickupPlace = "", pickupPhone = "", pickupMap: string | null = null;
 let fee = 0; // laari; delivery fee for the current pin
 let boat: Vessel | null = null;
+let express: { laari: number; offer: string } | null = null; // what express adds for expressFor, while it is offered
+let expressFor = ""; // the pin it was asked for
 let cutoff = "6 pm"; // from the server's cutoff hour
 let minDelivery = 0; // buns; delivery needs at least this many (from the server)
 let usdRate = 0; // MVR per USD in hundredths (from the server); 0 = no USD option
@@ -160,6 +162,7 @@ async function load() {
             <div id="boat-picked"></div>
             <label for="boat-time">What time will the boat be there?</label>
             <input id="boat-time" type="time">
+            <div class="notice warn small">⛴ If the driver has to wait for your boat, there is an extra charge of about <b>MVR 34</b>.</div>
           </div>
           <div id="delivery-time-box">
             <label for="delivery-time">Deliver after</label>
@@ -171,6 +174,14 @@ async function load() {
           <div class="notice warn small" id="pin-status" role="status">📍 Pin not placed yet. Tap the map to show us where to deliver.</div>
           <div id="map" class="map" aria-label="Map: tap to put your delivery pin"></div>
           <div class="hint" id="fee-status"></div>
+          <div id="speed-box" hidden>
+            <label>How fast?</label>
+            <div class="dates" role="radiogroup" aria-label="How fast?" aria-describedby="speed-hint">
+              <label><input type="radio" name="speed" value="normal" checked><span>Normal<small id="normal-price"></small></span></label>
+              <label><input type="radio" name="speed" value="express"><span>⚡ Express<small id="express-price"></small></span></label>
+            </div>
+            <p class="hint" id="speed-hint"><b>The time counts from when your buns are ready, not from when you order.</b> Normal: within 2 hours once your buns are ready. Express: within 30 minutes once your buns are ready.</p>
+          </div>
 
           <label for="address">Directions <span class="muted">(optional)</span></label>
           <textarea id="address" name="address" maxlength="500" placeholder="House name, floor, door colour, what's nearby"></textarea>
@@ -250,7 +261,7 @@ async function load() {
     if (name === "delivery_date") { refreshDay(); track("day", { date: day()?.date }); }
     if (name === "fulfilment") refreshFulfilment();
     if (name === "deliver_to") refreshDeliverTo();
-    if (name === "currency" || name === "payment") update();
+    if (name === "currency" || name === "payment" || name === "speed") update();
   });
   refreshDay();
   showSavedDetails();
@@ -483,6 +494,7 @@ function refreshFulfilment() {
   // The map was sized while hidden; let Leaflet measure again.
   if (!pickup) leaflet?.then((m: { invalidateSize: () => void }) => m?.invalidateSize());
   update(); // the delivery fee only applies to delivery
+  refreshSpeed();
 }
 
 const deliverTo = () => document.querySelector<HTMLInputElement>("input[name=deliver_to]:checked")?.value ?? "address";
@@ -495,6 +507,32 @@ function refreshDeliverTo() {
   $("#pin-hint").textContent = toBoat
     ? "Tap the map where the boat will be (the jetty or harbour). Drag the pin to move it."
     : "We deliver in Malé, Hulhulé and Hulhumalé. Tap the map to put a pin on your home. Drag the pin to move it. The blue dot is where you are now.";
+  refreshSpeed();
+}
+
+const speed = () => document.querySelector<HTMLInputElement>("input[name=speed]:checked")?.value === "express" && express ? "express" : "normal";
+
+/** Express is offered for today, to an address, when Gaadiya gives a price for the pin. Otherwise it's normal delivery. */
+async function refreshSpeed(again = false) {
+  const want = pin && fulfilment() === "delivery" && deliverTo() === "address" && day()?.date === today ? `${pin.lat},${pin.lng}` : "";
+  if (want && (again || want !== expressFor)) {
+    expressFor = want;
+    express = null;
+    drawSpeed(false);
+    const r = await api<{ extra_mvr: string | null; offer: string | null }>("/express-fee", { body: { lat: pin!.lat, lng: pin!.lng } }).catch(() => null);
+    if (expressFor !== want) return; // the pin moved meanwhile
+    if (r?.offer) express = { laari: Math.round(Number(r.extra_mvr) * 100), offer: r.offer };
+    return refreshSpeed(); // the day or place may have changed too
+  }
+  drawSpeed(!!want && !!express);
+}
+function drawSpeed(show: boolean) {
+  const was = speed();
+  $("#speed-box").hidden = !show;
+  if (!show) document.querySelector<HTMLInputElement>("input[name=speed][value=normal]")!.checked = true;
+  $("#normal-price").textContent = mvr(fee / 100);
+  if (express) $("#express-price").textContent = mvr((fee + express.laari) / 100);
+  if (was !== speed()) update();
 }
 
 /** The server decides the fee (Malé, Hulhumalé or Hulhulé); show it and add it to the total. */
@@ -507,6 +545,7 @@ async function quoteFee() {
     if (mine !== quotes) return; // the pin or phone changed meanwhile
     fee = Math.round(Number(r.fee_mvr) * 100);
     $("#fee-status").textContent = `Delivery to ${r.area} by gaadiya: ${mvr(r.fee_mvr)}.`;
+    refreshSpeed();
   } catch (e) {
     if (mine !== quotes) return;
     $("#fee-status").textContent = (e as Error).message; // e.g. outside the delivery area
@@ -557,10 +596,10 @@ function update() {
     buns += n;
     laari += Math.round(Number(p.price_mvr) * 100) * n;
   }
-  const withFee = fulfilment() === "delivery" && buns ? fee : 0;
+  const withFee = fulfilment() === "delivery" && buns ? fee + (speed() === "express" ? express!.laari : 0) : 0;
   // Same rounding as the server (rules.ts usdTotal); the server's total is the one that counts.
   const usd = currency() === "USD" ? ` = USD ${(Math.ceil(((laari + withFee) * 2) / usdRate) / 2).toFixed(2)}` : "";
-  $("#sum").textContent = buns ? `${buns} bun${buns > 1 ? "s" : ""} · ${mvr((laari + withFee) / 100)}${withFee ? " incl. delivery" : ""}${usd}` : "No buns yet";
+  $("#sum").textContent = buns ? `${buns} bun${buns > 1 ? "s" : ""} · ${mvr((laari + withFee) / 100)}${withFee ? ` incl. ${speed() === "express" ? "express " : ""}delivery` : ""}${usd}` : "No buns yet";
   const hint = document.querySelector<HTMLElement>("#usd-hint");
   if (hint) hint.hidden = currency() !== "USD";
   // Cash is always MVR.
@@ -626,7 +665,7 @@ async function submit(e: SubmitEvent) {
   try {
     const r = await api<{ status_token: string; public_id: string }>("/create-order", {
       body: { name: get("name"), phone: get("phone"), fulfilment: fulfilment(), ...(fulfilment() === "delivery" && pin ? { lat: pin.lat, lng: pin.lng, address: get("address") || null } : {}),
-        ...(toBoat ? { vessel_id: boat!.id, boat_time: $<HTMLInputElement>("#boat-time").value } : { time }), notes: get("notes") || null, delivery_date: date.date, items, currency: currency(),
+        ...(toBoat ? { vessel_id: boat!.id, boat_time: $<HTMLInputElement>("#boat-time").value } : { time }), ...(speed() === "express" ? { speed: "express", express_offer: express!.offer } : {}), notes: get("notes") || null, delivery_date: date.date, items, currency: currency(),
         ...(payment() !== "bank" ? { payment: payment(), session: signedIn!.session } : {}), ...(testPass ? { test_pass: testPass } : {}) },
     });
     rememberDetails({ name: get("name"), phone: get("phone"), fulfilment: fulfilment(), deliverTo: deliverTo(), address: fulfilment() === "delivery" ? get("address") : "", pin: fulfilment() === "delivery" ? pin : null, boat: toBoat ? boat : null });
@@ -635,6 +674,7 @@ async function submit(e: SubmitEvent) {
     flush();
     location.href = `/order/?t=${encodeURIComponent(r.status_token)}`;
   } catch (err) {
+    if (speed() === "express") await refreshSpeed(true); // its price may be out of date
     showError((err as Error).message, "server", (err as { status?: number }).status);
     btn.disabled = false;
     btn.textContent = "Place order";

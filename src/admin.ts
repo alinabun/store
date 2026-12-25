@@ -344,7 +344,7 @@ type PackOrder = {
   cash_mvr: string | null; // cash on delivery: collect this
   cancelled: boolean; archived: boolean;
   fulfilment: "delivery" | "pickup"; time: string | null; time_label: string;
-  area: "Malé" | "Hulhumalé" | "Other" | "Boat" | "Pickup"; boat: string | null;
+  area: "Malé" | "Hulhumalé" | "Other" | "Boat" | "Pickup"; boat: string | null; express: boolean;
   address: string | null; notes: string | null; items: PackItem[];
   lat: number | null; lng: number | null; // the delivery pin (none for pickups and orders we entered)
   test: boolean; // 🧪 not real: don't bake or deliver
@@ -474,7 +474,7 @@ async function pack(date: string) {
           aria-pressed="${sel ? "true" : "false"}" draggable="${done || o.cancelled ? "false" : "true"}" data-id="${o.public_id}">
         <div class="pk-top"><b class="pk-name">${o.customer_name}</b><span class="pay ${tone}">${label}</span></div>
         ${o.test ? html`<div class="small"><span class="chip review">🧪 Test, not real</span></div>` : ""}
-        <div class="small">${where}</div>
+        <div class="small">${o.express ? html`<b>⚡ Express</b> · ` : ""}${where}</div>
         ${o.eta && !done ? html`<div class="small"><b>Promised ${o.eta.from}–${o.eta.to}</b></div>` : ""}
         <div class="small muted">${plural(bunCount([o]), "bun")}${items ? ` · ${items}` : ""}</div>
         <div class="small muted">${o.public_id}</div>
@@ -782,7 +782,7 @@ async function orderDetail(id: string) {
       <h2>Items</h2>
       <table class="items">
         ${o.items.map((i: Record<string, string>) => html`<tr><td>${i.qty} × ${i.product_name}</td><td>${Number(i.gift_no) ? "🎁 Free" : mvr(Number(i.unit_price) * Number(i.qty))}</td></tr>`)}
-        ${Number(o.delivery_fee_mvr) > 0 ? html`<tr><td>Delivery</td><td>${mvr(o.delivery_fee_mvr)}</td></tr>` : ""}
+        ${Number(o.delivery_fee_mvr) > 0 ? html`<tr><td>${o.express_fee_mvr ? `⚡ Express delivery (${mvr(o.express_fee_mvr)} extra)` : "Delivery"}</td><td>${mvr(o.delivery_fee_mvr)}</td></tr>` : ""}
         <tr class="total"><td>Total</td><td>${mvr(o.total_mvr)}</td></tr>
         ${o.currency === "USD" ? html`<tr class="total"><td>Customer pays in USD</td><td>USD ${o.total_usd}</td></tr>` : ""}
       </table>

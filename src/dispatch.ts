@@ -42,7 +42,7 @@ async function inPairs<T>(items: T[], fn: (item: T) => Promise<void>) {
 export async function sendWithGaadiya(
   call: Call,
   date: string,
-  orders: { public_id: string; customer_name: string; cash_mvr: string | null }[],
+  orders: { public_id: string; customer_name: string; cash_mvr: string | null; express: boolean }[],
   size: string,
 ): Promise<string[]> {
   const path = "/admin/dispatch";
@@ -70,7 +70,7 @@ export async function sendWithGaadiya(
   const lines = orders.flatMap((o) => {
     const q = quotes.find((x) => x.key === o.public_id);
     return q
-      ? [`${o.public_id} ${o.customer_name} · ${cash(q.quote)}${
+      ? [`${o.public_id} ${o.customer_name} · ${o.express ? "⚡ express " : ""}${cash(q.quote)}${
         o.cash_mvr ? ` · customer still owes ${mvr(o.cash_mvr)}` : ""
       }`]
       : [];
@@ -144,7 +144,8 @@ export async function dispatchBoard(
   let filtersOpen = false;
   const selected = new Set<string>();
   const group = new Set<string>();
-  async function load() {
+  /** quiet: an automatic refresh, which must not close a window the manager has open. */
+  async function load(quiet = false) {
     response = import.meta.env.VITE_LOCAL_QUOTE === "yes" ? {mode:"QUOTE_ONLY",rows:[],payments:[]} : await call(endpoint + "?date=" + encodeURIComponent(date));
     rows = response.rows;
     for (const key of group) {
@@ -162,7 +163,7 @@ export async function dispatchBoard(
       const auth = await call("/admin/gaadiya-auth");
       gaadiyaSignedIn = auth.signedIn === true;
     }
-    if (root.isConnected) draw();
+    if (root.isConnected && !(quiet && root.querySelector("dialog"))) draw();
   }
   const post = (j: Job, action: string, extra = {}) =>
     call(endpoint, {
@@ -310,7 +311,7 @@ export async function dispatchBoard(
             copyBtn(j.data.driver.phone)
           }`
           : "not given by Gaadiya"
-      }</p>
+      } ${!sim && j.data.driver ? button("chat", "Message driver") : ""}</p>
  <p>BML · MVR · ${d.source || "No account supplied"}</p>
  ${
         sim
@@ -347,6 +348,7 @@ export async function dispatchBoard(
     dialog.querySelectorAll<HTMLButtonElement>("[data-do]").forEach((btn) =>
       btn.onclick = async () => {
         const a = btn.dataset.do!;
+        if (a === "chat") return chat(j);
         try {
           if (a !== "account" && account !== bank.value.trim()) {
             throw Error("Verify the changed account first.");
@@ -389,6 +391,79 @@ export async function dispatchBoard(
       }
     );
     bank.oninput = () => $("#code", dialog).replaceChildren();
+  }
+  async function chat(j: Job) {
+    const dialog = modal(html`
+      <h2>Message ${j.data.driver.name || "the driver"}</h2>
+      <p class="payment-key">${j.key} · ${phoneLink(j.data.driver.phone)}</p>
+      <div class="driver-chat" role="log" tabindex="0" aria-label="Messages"><p class="small">Loading messages…</p></div>
+      <form class="driver-say"><label>Message<input name="text" maxlength="500" autocomplete="off" required></label>
+        <button class="primary">Send</button></form>
+    `);
+    const log = $(".driver-chat", dialog),
+      form = $<HTMLFormElement>(".driver-say", dialog),
+      input = $<HTMLInputElement>("input", form),
+      send = $<HTMLButtonElement>("button", form),
+      alert = $("[role=alert]", dialog);
+    let shown = "", lost = "", id = crypto.randomUUID();
+    const failed = (e: unknown) => {
+      alert.hidden = false;
+      alert.textContent = (e as Error).message;
+    };
+    const refresh = async () => {
+      const { messages } = await post(j, "messages");
+      if (shown === JSON.stringify(messages)) return;
+      shown = JSON.stringify(messages);
+      render(
+        log,
+        messages.length
+          ? html`${
+            messages.map((m: Job) =>
+              html`<p class="${m.driver ? "theirs" : "ours"}"><b>${
+                m.driver ? m.name || "Driver" : "You"
+              }</b> ${m.text}<span class="small"> ${
+                m.at
+                  ? new Date(m.at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                  : ""
+              }</span></p>`
+            )
+          }`
+          : html`<p class="small">No messages yet.</p>`,
+      );
+      log.scrollTop = log.scrollHeight;
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      send.disabled = true;
+      try {
+        // The id stays until it is sent, so trying again never sends it twice.
+        await post(j, "message", { message: id, text: input.value });
+        id = crypto.randomUUID();
+        input.value = "";
+        alert.hidden = true;
+        await refresh();
+      } catch (e) {
+        failed(e);
+      } finally {
+        send.disabled = false;
+      }
+    };
+    input.oninput = () => id = crypto.randomUUID();
+    await refresh().catch(failed);
+    input.focus();
+    const timer = setInterval(() => {
+      if (!dialog.isConnected) return clearInterval(timer);
+      if (document.hidden) return;
+      refresh().then(() => {
+        if (alert.textContent === lost) alert.hidden = true; // a failed send stays on screen
+      }, (e) => {
+        lost = (e as Error).message;
+        failed(e);
+      });
+    }, 5000);
   }
   async function track(j: Job) {
     const r = j.data.route, l = j.data.location;
@@ -574,7 +649,7 @@ export async function dispatchBoard(
     }</span><span class="job-area">${
       j.stage !== s && j.stage !== "ready" ? j.stage + " · " : ""
     }${r.area}</span></div>
- <h2>${r.customer}</h2><p class="job-address">${r.address} ${
+ <h2>${r.express ? "⚡ " : ""}${r.customer}</h2>${r.express ? html`<p class="small"><b>Express delivery</b></p>` : ""}<p class="job-address">${r.address} ${
       !stops.length && r.destination?.lat != null
         ? html`
           <a
@@ -695,6 +770,11 @@ export async function dispatchBoard(
         : ""
     }
  ${j.id ? button("track", "Track & history") : ""}
+ ${
+      !sim && a && j.job_id && (active || s === "completed")
+        ? button("chat", "Message driver")
+        : ""
+    }
  ${
       s === "review" || s === "dispatching" || active && !sim
         ? button("reconcile", "Reconcile")
@@ -1737,6 +1817,7 @@ export async function dispatchBoard(
                 return;
               }
               if (a === "track") return track(j);
+              if (a === "chat") return chat(j);
               if (a === "pay") return pay(j);
               if (
                 ["dispatch", "cancel", "discard", "correct", "resolve"]
@@ -1762,7 +1843,10 @@ export async function dispatchBoard(
               }
               if (a === "fee") {
                 const v = prompt(
-                  "Final delivery fee in MVR. It is saved as a transport expense.",
+                  "Final delivery fee in MVR. It is saved as a transport expense." +
+                    (j.data.boat
+                      ? " If the driver waited for the boat, add the waiting charge (about MVR 34)."
+                      : ""),
                   j.quote != null ? (j.quote / 100).toFixed(2) : "",
                 );
                 if (!v) return;
@@ -1876,7 +1960,7 @@ export async function dispatchBoard(
     if (jobs.length) {
       run(async () => {
         for (const j of jobs) await post(j, "reconcile");
-        await load();
+        await load(true);
       });
     }
   }, 30000);

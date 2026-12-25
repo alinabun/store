@@ -25,6 +25,7 @@ interface View {
   on_hold: boolean;
   cod?: boolean; // cash on delivery: no pay steps
   credit?: boolean; // on the account's credit: no pay steps, they pay what they owe later
+  express?: boolean; // they paid for express delivery
   out_for_delivery?: boolean; // on its way (the Pack board's Out for delivery)
   delivery_progress?: string;
   tracker?: Tracker | null; // where it is, from when the bakery starts it (store rules.ts tracker)
@@ -192,9 +193,9 @@ function paint() {
       <h2>Your order</h2>
       <table class="items">
         ${v.items.map((i) => html`<tr><td>${i.qty} × ${i.product_name}</td><td>${i.gift_no ? "🎁 Free" : mvr(Number(i.unit_price) * i.qty)}</td></tr>`)}
-        ${v.delivery_fee_normal_mvr ? html`<tr><td>Delivery<div class="small"><b>💛 Special price for you</b></div></td>
+        ${v.delivery_fee_normal_mvr ? html`<tr><td>${deliveryName(v)}<div class="small"><b>💛 Special price for you</b></div></td>
           <td>${specialFee(v)}</td></tr>`
-          : Number(v.delivery_fee_mvr) > 0 ? html`<tr><td>Delivery</td><td>${mvr(v.delivery_fee_mvr)}</td></tr>` : ""}
+          : Number(v.delivery_fee_mvr) > 0 ? html`<tr><td>${deliveryName(v)}</td><td>${mvr(v.delivery_fee_mvr)}</td></tr>` : ""}
         <tr class="total"><td>Total</td><td>${mvr(v.total_mvr)}</td></tr>
         ${v.currency === "USD" ? html`<tr class="total"><td>You pay in USD</td><td>USD ${v.total_usd}</td></tr>` : ""}
       </table>
@@ -250,6 +251,7 @@ function wire() {
 }
 
 /** Their own delivery fee, next to the normal one crossed out. */
+const deliveryName = (v: View) => v.express ? html`⚡ Express delivery<div class="small muted">Within 30 minutes once your buns are ready</div>` : "Delivery";
 const specialFee = (v: View) => html`<s class="muted" style="white-space:nowrap" aria-label="Normal price ${mvr(v.delivery_fee_normal_mvr!)}">${mvr(v.delivery_fee_normal_mvr!)}</s> <b>${Number(v.delivery_fee_mvr) ? mvr(v.delivery_fee_mvr) : "Free"}</b>`;
 
 /** Cancel; for "change", the order form opens with the same buns, day and details filled in. */
