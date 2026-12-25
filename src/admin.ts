@@ -1845,7 +1845,7 @@ async function expenses(from: string, to: string) {
   const r: { from: string; to: string; total: number; unknown: number; categories: Cat[]; receipts: Receipt[] } = await call(`/admin/expenses?${qs}`);
   const checks = r.receipts.filter((x: Receipt) => x.check).length;
   const what = (x: Receipt) => x.shop ?? x.items[0]?.name ?? (x.note ? (x.note.length > 40 ? `${x.note.slice(0, 40)}…` : x.note) : "Photo");
-  const readCell = (x: Receipt) => x.read === "read" ? "read" : x.read === "not_read" ? html`<span class="chip review">couldn't read</span>` : html`<span class="small muted">tonight</span>`;
+  const readCell = (x: Receipt) => x.id < 0 ? "" : x.read === "read" ? "read" : x.read === "not_read" ? html`<span class="chip review">couldn't read</span>` : html`<span class="small muted">tonight</span>`;
   salesShell("expenses", html`
     <div class="filters">
       <label>From<input type="date" id="from" value="${r.from}" max="${maleToday()}"></label>
@@ -1867,9 +1867,9 @@ async function expenses(from: string, to: string) {
         <tr><th>Day</th><th>What</th><th>Amount</th><th>Category</th><th>Read</th></tr>
         ${r.receipts.map((x: Receipt) => html`<tr${x.items.length ? html` data-id="${x.id}"` : ""}><td>${dayName(x.date)}</td><td>${what(x)}</td>
           <td>${x.amount === null ? html`<span class="chip review">no amount</span>` : money(x.amount)}
-            ${x.amount_from ? html`<div class="small muted">${AMOUNT_FROM[x.amount_from]}</div>` : ""}
+            ${x.amount_from ? html`<div class="small muted">${x.id < 0 ? "driver fee" : AMOUNT_FROM[x.amount_from]}</div>` : ""}
             ${x.check ? html`<div><span class="chip awaiting_bank">photo says ${money(x.photo_total ?? 0)}</span></div>` : ""}</td>
-          <td><select data-cat="${x.id}" aria-label="Category">${CATEGORIES.map((c: string) => html`<option value="${c}"${c === x.category ? " selected" : ""}>${CATEGORY_LABELS[c]}</option>`)}</select>
+          <td>${x.id < 0 ? CATEGORY_LABELS[x.category] : html`<select data-cat="${x.id}" aria-label="Category">${CATEGORIES.map((c: string) => html`<option value="${c}"${c === x.category ? " selected" : ""}>${CATEGORY_LABELS[c]}</option>`)}</select>`}
             ${x.category_set ? "" : html`<div class="small muted">guessed</div>`}</td>
           <td>${readCell(x)}</td></tr>
           ${x.items.length ? html`<tr hidden><td colspan="5"><table class="items">

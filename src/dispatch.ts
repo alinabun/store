@@ -295,6 +295,8 @@ export async function dispatchBoard(
       }
     };
   }
+  const phoneLink = (phone?: string) =>
+    !phone ? "" : sim ? phone : html`<a href="tel:${phone}">${phone}</a>`;
   async function pay(j: Job) {
     const d = await post(j, "details"), account = d.account;
     const dialog = modal(
@@ -302,6 +304,13 @@ export async function dispatchBoard(
  <p>${j.data.driver?.name || "Unassigned"} · <strong>${
         cash(j.amount)
       }</strong> ${copyBtn((j.amount / 100).toFixed(2))}</p>
+ <p>Driver's phone: ${
+        j.data.driver?.phone
+          ? html`<strong>${phoneLink(j.data.driver.phone)}</strong> ${
+            copyBtn(j.data.driver.phone)
+          }`
+          : "not given by Gaadiya"
+      }</p>
  <p>BML · MVR · ${d.source || "No account supplied"}</p>
  ${
         sim
@@ -314,6 +323,13 @@ export async function dispatchBoard(
  <label>Account number<input ${
         d.source === "test recipient" ? "readonly" : ""
       } id="bank" inputmode="numeric" value="${account}" autocomplete="off"></label>
+ ${
+        d.accounts?.map((a: Job) =>
+          html`<p>From Gaadiya: <strong>${a.account}</strong> ${a.label} ${
+            copyBtn(a.account)
+          }</p>`
+        )
+      }
  <div class="actions">${account ? copyBtn(account) : ""}${
         d.source === "test recipient" ? "" : button("account", "Verify account")
       }${account ? button("qr", "Show payment QR") : ""}</div>
@@ -362,6 +378,7 @@ export async function dispatchBoard(
           }
           dialog.close();
           await load();
+          if (a === "account") await pay(j); // on to the QR
         } catch (e) {
           const el = $("[role=alert]", dialog);
           el.hidden = false;
@@ -625,9 +642,7 @@ export async function dispatchBoard(
     }
  ${
       a
-        ? html`<p>${a.name} · ${a.vehicle} ${
-          sim ? a.phone : html`<a href="tel:${a.phone}">${a.phone}</a>`
-        }</p>`
+        ? html`<p>${a.name} · ${a.vehicle} ${phoneLink(a.phone)}</p>`
         : ""
     }
  ${
@@ -696,7 +711,7 @@ export async function dispatchBoard(
         ? button("cancel", "Cancel delivery")
         : ""
     }
- ${s === "completed" && !j.amount ? button("fee", "Confirm final fee") : ""}
+ ${s === "completed" && !j.amount ? button("fee", "Confirm final fee", true) : ""}
  ${j.amount && !j.paid_at ? button("pay", "Driver payment", true) : ""}
  ${j.paid_at ? button("correct", "Correct payment") : ""}
  ${
@@ -757,7 +772,7 @@ export async function dispatchBoard(
         html`
           <div
             class="payment-entry"><p><button class="secondary" data-jump="${j
-              .id}">${j.key}</button> ${j.driver} · ${cash(
+              .id}">${j.key}</button> ${j.driver} ${phoneLink(j.phone)} · ${cash(
                 j.amount,
               )} · ${j.paid_at
               ? "Paid " + j.day + " by " + j.paid_by
@@ -1746,7 +1761,10 @@ export async function dispatchBoard(
                 if (!extra.reason) return;
               }
               if (a === "fee") {
-                const v = prompt("Confirmed final fee in MVR");
+                const v = prompt(
+                  "Final delivery fee in MVR. It is saved as a transport expense.",
+                  j.quote != null ? (j.quote / 100).toFixed(2) : "",
+                );
                 if (!v) return;
                 extra.amount = feeInput(v);
               }
