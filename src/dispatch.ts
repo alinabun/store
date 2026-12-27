@@ -9,6 +9,14 @@ type Job = Record<string, any>;
 const cash = (v: number | null) => v == null ? "—" : mvr(v / 100);
 const GAADIYA_ERROR_KEY = "alinabun.gaadiya.last-error";
 const running = ["searching", "assigned", "arriving", "picked_up", "transit"];
+const offerAction = (value: unknown) => {
+  const action = String(value ?? "");
+  if (action === "1") return "accepted";
+  if (action === "0") return "pending decision";
+  if (action === "-1") return "not available";
+  if (action === "-") return "no action yet";
+  return action || "unknown";
+};
 const label = (s: string) => s.replaceAll("_", " ");
 function options(items: string[], value = "") {
   return items.map((s) =>
@@ -146,6 +154,7 @@ export async function dispatchBoard(
   const group = new Set<string>();
   /** quiet: an automatic refresh, which must not close a window the manager has open. */
   async function load(quiet = false) {
+    const before = JSON.stringify(response?.rows);
     response = import.meta.env.VITE_LOCAL_QUOTE === "yes" ? {mode:"QUOTE_ONLY",rows:[],payments:[]} : await call(endpoint + "?date=" + encodeURIComponent(date));
     rows = response.rows;
     for (const key of group) {
@@ -159,11 +168,18 @@ export async function dispatchBoard(
       }
     }
     sim = response.mode === "SIMULATION";
-    if (!sim) {
+    if (!sim && !quiet) {
       const auth = await call("/admin/gaadiya-auth");
       gaadiyaSignedIn = auth.signedIn === true;
     }
-    if (root.isConnected && !(quiet && root.querySelector("dialog"))) draw();
+    if (!root.isConnected) return;
+    // Drawing again restarts the searching animation, so skip it when nothing changed.
+    if (
+      quiet && (busy || root.querySelector("dialog") ||
+        before === JSON.stringify(rows) &&
+          !rows.some((j) => j.data.location && running.includes(j.state)))
+    ) return;
+    draw();
   }
   const post = (j: Job, action: string, extra = {}) =>
     call(endpoint, {
@@ -614,6 +630,32 @@ export async function dispatchBoard(
       if (!sim && root.isConnected) run(load);
     });
   }
+  function searchStatus(d: Job) {
+    const offers: Job[] = d.offers || [], last = offers.at(-1);
+    return html`<div class="search-banner" role="status">
+      <span class="search-spinner" aria-hidden="true"></span>
+      <span><strong class="search-pulse">Searching for a driver…</strong>${
+      last
+        ? ` Attempt ${last.attempt || "?"}/${last.of || "?"} · ${
+          last.name || "Driver"
+        } · ${offerAction(last.action)}`
+        : d.notified
+        ? ` ${d.notified} drivers notified`
+        : " Gaadiya hasn't named a driver yet"
+    }</span></div>${
+      offers.length
+        ? html`<details open><summary>Drivers asked (${offers.length})</summary><ol>${
+          offers.map((o) =>
+            html`<li>${o.name || "Driver"} · <b>${
+              offerAction(o.action)
+            }</b> <span class="small">${o.vehicle} ${phoneLink(o.phone)} · ${
+              new Date(o.at).toLocaleTimeString()
+            }</span></li>`
+          )
+        }</ol></details>`
+        : ""
+    }`;
+  }
   function card(j: Job) {
     const d = j.data,
       r = d.route,
@@ -715,6 +757,7 @@ export async function dispatchBoard(
         }</ol></details></div>`
         : ""
     }
+ ${!sim && ["dispatching", "searching"].includes(s) ? searchStatus(d) : ""}
  ${
       a
         ? html`<p>${a.name} · ${a.vehicle} ${phoneLink(a.phone)}</p>`
@@ -963,14 +1006,6 @@ export async function dispatchBoard(
       : incoming
       ? [incoming]
       : [];
-    const offerAction = (value: unknown) => {
-      const action = String(value ?? "");
-      if (action === "1") return "accepted";
-      if (action === "0") return "pending decision";
-      if (action === "-1") return "not available";
-      if (action === "-") return "no action yet";
-      return action || "unknown";
-    };
     const loc = t?.driverLocation;
     const status = fs?.status ?? rest?.status ?? booking?.state ?? "—";
     const jobStatus = fs?.job_status ?? rest?.job_status ?? null;
@@ -1946,22 +1981,42 @@ export async function dispatchBoard(
     }
   }
   await load();
-  const timer = setInterval(() => {
+  // Not "busy": a button pressed during a check must still work.
+  let checking = false, checked = Date.now(), lost = "";
+  const timer = setInterval(async () => {
     if (!root.isConnected) {
       clearInterval(timer);
       return;
     }
     if (
-      busy || sim || report || document.hidden ||
+      checking || busy || sim || report || document.hidden ||
       root.querySelector("dialog") ||
       document.activeElement?.closest("input,select")
     ) return;
-    const jobs = rows.filter((j) => running.includes(j.state));
-    if (jobs.length) {
-      run(async () => {
-        for (const j of jobs) await post(j, "reconcile");
-        await load(true);
+    // Every 4 seconds while a driver is being found, every 30 after that.
+    const all = Date.now() - checked >= 30000;
+    const jobs = rows.filter((j) =>
+      j.state === "searching" || all && running.includes(j.state)
+    );
+    if (!jobs.length) return;
+    checking = true;
+    if (all) checked = Date.now();
+    const status = $("[role=status]", root);
+    try {
+      await inPairs(jobs, async (j) => {
+        await post(j, "reconcile");
       });
+      await load(true);
+      if (lost && message === lost) {
+        message = "";
+        $("[role=status]", root).textContent = "";
+      }
+      lost = "";
+    } catch (e) {
+      message = lost = (e as Error).message;
+      if (status.isConnected) status.textContent = message;
+    } finally {
+      checking = false;
     }
-  }, 30000);
+  }, 4000);
 }
