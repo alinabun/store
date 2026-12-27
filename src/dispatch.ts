@@ -110,6 +110,15 @@ export async function sendWithGaadiya(
   });
   return problems;
 }
+/** One tap sends these to the driver. */
+const QUICK = [
+  "We are lowering the package now.",
+  "OK, thank you.",
+  "Your package is ready. Please come to the shop.",
+  "Please wait 5 minutes.",
+  "Where are you now?",
+];
+
 export async function dispatchBoard(
   call: Call,
   shell: (tab: string, body: Raw) => void,
@@ -394,15 +403,19 @@ export async function dispatchBoard(
       <h2>Message ${j.data.driver.name || "the driver"}</h2>
       <p class="payment-key">${j.key} · ${phoneLink(j.data.driver.phone)}</p>
       <div class="driver-chat" role="log" tabindex="0" aria-label="Messages"><p class="small">Loading messages…</p></div>
+      <div class="driver-quick" role="group" aria-label="Quick messages">${
+      QUICK.map((q) => html`<button type="button" class="secondary">${q}</button>`)
+    }</div>
       <form class="driver-say"><label>Message<input name="text" maxlength="500" autocomplete="off" required></label>
         <button class="primary">Send</button></form>
     `);
     const log = $(".driver-chat", dialog),
       form = $<HTMLFormElement>(".driver-say", dialog),
       input = $<HTMLInputElement>("input", form),
-      send = $<HTMLButtonElement>("button", form),
+      quick = [...dialog.querySelectorAll<HTMLButtonElement>(".driver-quick button")],
+      buttons = [$<HTMLButtonElement>("button", form), ...quick],
       alert = $("[role=alert]", dialog);
-    let shown = "", lost = "", id = crypto.randomUUID();
+    let shown = "", lost = "", id = "", tried = "";
     const failed = (e: unknown) => {
       alert.hidden = false;
       alert.textContent = (e as Error).message;
@@ -434,23 +447,28 @@ export async function dispatchBoard(
       );
       log.scrollTop = log.scrollHeight;
     };
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      send.disabled = true;
+    const say = async (text: string) => {
+      buttons.forEach((b) => b.disabled = true);
+      // The same text keeps its id until it is sent, so trying again never sends it twice.
+      if (text !== tried) id = crypto.randomUUID();
+      tried = text;
       try {
-        // The id stays until it is sent, so trying again never sends it twice.
-        await post(j, "message", { message: id, text: input.value });
-        id = crypto.randomUUID();
-        input.value = "";
+        await post(j, "message", { message: id, text });
+        tried = "";
+        if (input.value === text) input.value = "";
         alert.hidden = true;
         await refresh();
       } catch (e) {
         failed(e);
       } finally {
-        send.disabled = false;
+        buttons.forEach((b) => b.disabled = false);
       }
     };
-    input.oninput = () => id = crypto.randomUUID();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      say(input.value);
+    };
+    quick.forEach((b, i) => b.onclick = () => say(QUICK[i]));
     await refresh().catch(failed);
     input.focus();
     const timer = setInterval(() => {

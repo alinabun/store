@@ -148,5 +148,7 @@
 .driver-chat .theirs { align-self: flex-start; background: var(--surface); }
 .driver-chat .ours { align-self: flex-end; background: var(--dark-roast); color: var(--text-inverse); }
 .driver-chat .ours .small { color: inherit; opacity: .8; }
+.driver-quick { display: flex; overflow-x: auto; padding: 3px; gap: var(--space-2); margin-top: var(--space-3); }
+.driver-quick button { flex: none; white-space: nowrap; margin: 0; padding: 8px 12px; min-height: 44px; font-size: 14px; }
 .driver-say { display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-3); }
 .driver-say label { flex: 1; margin: 0; }
