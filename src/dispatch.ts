@@ -1,4 +1,5 @@
 import { $, copyBtn, html, mvr, type Raw, raw, render } from "./lib.ts";
+import { chatTitle, hasUnread, markRead } from "./inbox.ts";
 import { baseMap } from "./map.ts";
 import { qrPngUrl } from "./qr.ts";
 import "./dispatch.css";
@@ -327,7 +328,7 @@ export async function dispatchBoard(
             copyBtn(j.data.driver.phone)
           }`
           : "not given by Gaadiya"
-      } ${!sim && j.data.driver ? button("chat", "Message driver") : ""}</p>
+      } ${!sim && j.data.driver ? button("chat", chatTitle(j.id), hasUnread(j.id)) : ""}</p>
  <p>BML · MVR · ${d.source || "No account supplied"}</p>
  ${
         sim
@@ -428,6 +429,8 @@ export async function dispatchBoard(
     };
     const refresh = async () => {
       const { messages } = await post(j, "messages");
+      const last = messages.findLast((m: Job) => m.driver);
+      if (last) markRead(j.id, last.at);
       if (shown === JSON.stringify(messages)) return;
       shown = JSON.stringify(messages);
       render(
@@ -665,7 +668,7 @@ export async function dispatchBoard(
     const stops: Job[] = d.stops || [];
     const current = stops.find((o) => o.outcome === "pending");
     const partial = stops.some((o) => o.outcome === "failed");
-    return html`<article class="card" data-state="${s}" data-index="${
+    return html`<article class="card" data-job="${j.id}" data-state="${s}" data-index="${
       rows.indexOf(j)
     }">
  <div class="row">
@@ -815,7 +818,7 @@ export async function dispatchBoard(
  ${j.id ? button("track", "Track & history") : ""}
  ${
       !sim && a && j.job_id && (active || s === "completed")
-        ? button("chat", "Message driver")
+        ? button("chat", chatTitle(j.id), hasUnread(j.id))
         : ""
     }
  ${

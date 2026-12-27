@@ -3,6 +3,7 @@
 import { dispatchBoard, sendWithGaadiya } from "./dispatch.ts";
 import { uploadTo } from "./image.ts";
 import { $, api, copyBtn, html, mvr, raw, type Raw, render, store } from "./lib.ts";
+import { showInbox, watchInbox } from "./inbox.ts";
 import { baseMap, type Pin, pinPicker } from "./map.ts";
 import { metres, nearestRoute } from "./route.ts";
 import { qrSvg } from "./qr.ts";
@@ -100,9 +101,18 @@ function shell(tab: string, body: Raw) {
         html`<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)}
       <button class="secondary" id="out" style="margin-left:auto">Sign out</button>
     </nav>
+    <div id="driver-inbox" role="status"></div>
     <div id="view">${body}</div>`);
   app.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => (b.onclick = () => go({ tab: b.dataset.tab! })));
   $("#out").onclick = () => signOut();
+  // Without loading the page again, which would mute the sound until the next tap.
+  $("#driver-inbox").onclick = (e) => {
+    const a = (e.target as Element).closest("a");
+    if (!a || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    go(Object.fromEntries(new URL(a.href).searchParams));
+  };
+  showInbox();
 }
 
 async function route() {
@@ -2454,3 +2464,4 @@ async function saveProduct(e: Event, f: HTMLFormElement) {
 }
 
 route();
+if (import.meta.env.VITE_LOCAL_QUOTE !== "yes") watchInbox(() => call("/admin/driver-messages"), () => !!session);

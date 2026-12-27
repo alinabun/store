@@ -348,3 +348,7 @@ ol.dl-list li { counter-increment: stop; }
 .dl-row { width: 100%; text-align: left; background: var(--white); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; font-weight: 500; }
 ol.dl-list .dl-row::before { content: counter(stop); display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 8px; border-radius: 50%; background: var(--dark-roast); color: var(--milk-bun); font-size: .8rem; font-weight: 700; }
 .dl-row.on { outline: 2px solid var(--golden-crust); }
+
+/* A new message from a driver, on every manager tab */
+.unread { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--bad-text); color: #fff; font-size: .8rem; line-height: 20px; text-align: center; }
+.driver-new { display: block; overflow-wrap: anywhere; }
