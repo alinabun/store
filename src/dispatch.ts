@@ -837,6 +837,7 @@ export async function dispatchBoard(
         ? button("cancel", "Cancel delivery")
         : ""
     }
+ ${active && !sim && a ? button("complete", "Complete manually") : ""}
  ${s === "completed" && !j.amount ? button("fee", "Confirm final fee", true) : ""}
  ${j.amount && !j.paid_at ? button("pay", "Driver payment", true) : ""}
  ${j.paid_at ? button("correct", "Correct payment") : ""}
@@ -1873,6 +1874,13 @@ export async function dispatchBoard(
                   )
                 ) return;
                 extra.reason = prompt("Record the provider confirmation");
+                if (!extra.reason) return;
+              }
+              if (a === "complete") {
+                extra.reason = prompt(
+                  `Complete ${j.key} by hand? Only do this once the customer has the order and the driver can't complete it in the Gaadiya app. Our site stops following the job; Gaadiya isn't told.\n\nWhy?`,
+                  "Driver lost connection",
+                )?.trim();
                 if (!extra.reason) return;
               }
               if (a === "correct") {
