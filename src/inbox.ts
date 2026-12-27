@@ -1,9 +1,9 @@
 // New messages from drivers, on every manager tab: a banner, a number on Dispatch and in the page title, and a sound.
 import { html, render, store } from "./lib.ts";
 
-interface DriverMessage { id: string; key: string; date: string; name: string; text: string; at: string }
+interface DriverMessage { id: string; key: string; date: string; name: string; text: string; at: string; training?: true }
 const READ = "alinabun.admin.driver-read"; // per phone: job → when its newest read message was sent
-let latest: DriverMessage[] = [];
+let latest: DriverMessage[] = [], training: DriverMessage[] = [];
 const heard = new Set<string>();
 let audio: AudioContext | null = null;
 
@@ -11,7 +11,7 @@ const read = () => store<Record<string, string>>(READ) ?? {};
 const newer = (a: string, b?: string) => !b || Date.parse(a) > Date.parse(b);
 export const unread = () => {
   const seen = read();
-  return latest.filter((m) => newer(m.at, seen[m.id]));
+  return [...latest, ...training].filter((m) => newer(m.at, seen[m.id]));
 };
 export const hasUnread = (id: string) => unread().some((m) => m.id === id);
 export const chatTitle = (id: string) => hasUnread(id) ? "💬 New message" : "Message driver";
@@ -49,16 +49,26 @@ for (const tap of ["pointerup", "keydown"]) {
 export function showInbox() {
   const list = unread(), n = list.length;
   document.title = (n ? `(${n}) ` : "") + document.title.replace(/^\(\d+\) /, "");
-  const tab = document.querySelector("[data-tab=dispatch]"), box = document.querySelector("#driver-inbox");
-  if (tab) render(tab, html`Dispatch${n ? html` <span class="unread" aria-label="${n} new">${n}</span>` : ""}`);
+  for (const [name, title, pretend] of [["dispatch", "Dispatch", false], ["training", "Training", true]] as const) {
+    const tab = document.querySelector(`[data-tab=${name}]`), k = list.filter((m) => !!m.training === pretend).length;
+    if (tab) render(tab, html`${title}${k ? html` <span class="unread" aria-label="${k} new">${k}</span>` : ""}`);
+  }
+  const box = document.querySelector("#driver-inbox");
   if (box) {
-    render(box, html`${list.map((m) => html`<a class="notice warn driver-new" href="?tab=dispatch&date=${m.date}&find=${encodeURIComponent(m.key)}">
+    render(box, html`${list.map((m) => html`<a class="notice warn driver-new" href="?tab=${m.training ? "training" : "dispatch"}&date=${m.date}&find=${encodeURIComponent(m.key)}">
       <b>💬 ${m.name || "Driver"} · ${m.key}</b> ${m.text}</a>`)}`);
   }
   document.querySelectorAll<HTMLElement>("article[data-job]").forEach((el) => {
     const b = el.querySelector("[data-do=chat]");
     if (b) b.textContent = chatTitle(el.dataset.job!);
   });
+}
+
+/** Pretend messages, shown only while the Training tab is open. */
+export function showTraining(messages: DriverMessage[]) {
+  training = messages;
+  showInbox();
+  ring();
 }
 
 /** Checks every 10 seconds while a driver is on a job, every minute otherwise. Stops when signed out. */

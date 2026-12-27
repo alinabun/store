@@ -87,7 +87,7 @@ export async function sendWithGaadiya(
   const ok = confirm([
     mode === "LIVE"
       ? `Book ${quotes.length} real Gaadiya deliver${quotes.length === 1 ? "y" : "ies"}? Drivers are called right away.`
-      : "Simulation: no driver is called.",
+      : "Not live: no driver is called.",
     "",
     ...lines,
     "",
@@ -115,6 +115,8 @@ export async function dispatchBoard(
   shell: (tab: string, body: Raw) => void,
   date: string,
   search = "",
+  /** The training page: pretend orders, checked every second. */
+  training?: { add: () => void },
 ) {
   shell(
     "dispatch",
@@ -128,11 +130,9 @@ export async function dispatchBoard(
   const endpoint = "/admin/dispatch";
   let response: any,
     rows: Job[] = [],
-    sim = false,
     busy = false,
     report = false,
     period = "Day",
-    scenario = "standard",
     area = "",
     state = "",
     payment = "",
@@ -152,24 +152,17 @@ export async function dispatchBoard(
   let quotePollTimer: number | null = null;
   let filtersOpen = false;
   const selected = new Set<string>();
-  const group = new Set<string>();
   /** quiet: an automatic refresh, which must not close a window the manager has open. */
   async function load(quiet = false) {
     const before = JSON.stringify(response?.rows);
     response = import.meta.env.VITE_LOCAL_QUOTE === "yes" ? {mode:"QUOTE_ONLY",rows:[],payments:[]} : await call(endpoint + "?date=" + encodeURIComponent(date));
     rows = response.rows;
-    for (const key of group) {
-      if (!rows.some((j) => j.key === key && j.state === "ready")) {
-        group.delete(key);
-      }
-    }
     for (const id of selected) {
       if (!rows.some((j) => j.id === id && j.state === "quoted")) {
         selected.delete(id);
       }
     }
-    sim = response.mode === "SIMULATION";
-    if (!sim && !quiet) {
+    if (!training && !quiet) {
       const auth = await call("/admin/gaadiya-auth");
       gaadiyaSignedIn = auth.signedIn === true;
     }
@@ -188,7 +181,6 @@ export async function dispatchBoard(
       id: j.id,
       date: j.data.date || date,
       action,
-      scenario,
       ...extra,
     });
   const modal = (body: Raw) => {
@@ -314,7 +306,7 @@ export async function dispatchBoard(
     };
   }
   const phoneLink = (phone?: string) =>
-    !phone ? "" : sim ? phone : html`<a href="tel:${phone}">${phone}</a>`;
+    !phone ? "" : training ? phone : html`<a href="tel:${phone}">${phone}</a>`;
   async function pay(j: Job) {
     const d = await post(j, "details"), account = d.account;
     const dialog = modal(
@@ -328,17 +320,9 @@ export async function dispatchBoard(
             copyBtn(j.data.driver.phone)
           }`
           : "not given by Gaadiya"
-      } ${!sim && j.data.driver ? button("chat", chatTitle(j.id), hasUnread(j.id)) : ""}</p>
+      } ${j.data.driver ? button("chat", chatTitle(j.id), hasUnread(j.id)) : ""}</p>
  <p>BML · MVR · ${d.source || "No account supplied"}</p>
- ${
-        sim
-          ? html`
-            <div
-              class="notice warn">Simulation. Only the configured test recipient can receive a scannable QR.</div>
-          `
-          : ""
-      }
- <label>Account number<input ${
+  <label>Account number<input ${
         d.source === "test recipient" ? "readonly" : ""
       } id="bank" inputmode="numeric" value="${account}" autocomplete="off"></label>
  ${
@@ -352,14 +336,10 @@ export async function dispatchBoard(
         d.source === "test recipient" ? "" : button("account", "Verify account")
       }${account ? button("qr", "Show payment QR") : ""}</div>
  <div id="code"></div>
- <p class="small">${
-        sim
-          ? "Verify the recipient and fee in BML. Stop before authorising a transfer."
-          : "Check the beneficiary and fee in BML. Confirm here only after the transfer succeeds."
-      }</p>
+ <p class="small">${"Check the beneficiary and fee in BML. Confirm here only after the transfer succeeds."}</p>
  <label>Transaction reference (optional)<input id="ref" maxlength="100"></label>
  <label>Private receipt link (optional)<input id="receipt" type="url"></label>
- ${button("paid", sim ? "Mark paid in simulation" : "Mark as paid", true)}`,
+ ${button("paid", "Mark as paid", true)}`,
     );
     const bank = $<HTMLInputElement>("#bank", dialog);
     dialog.querySelectorAll<HTMLButtonElement>("[data-do]").forEach((btn) =>
@@ -482,7 +462,7 @@ export async function dispatchBoard(
         lost = (e as Error).message;
         failed(e);
       });
-    }, 5000);
+    }, training ? 1000 : 5000);
   }
   async function track(j: Job) {
     const r = j.data.route, l = j.data.location;
@@ -559,43 +539,6 @@ export async function dispatchBoard(
         refreshing || document.hidden || !dialog.open ||
         !running.includes(j.state)
       ) return;
-      if (sim) {
-        refreshing = true;
-        try {
-          await post(j, "advance");
-          const fresh =
-            (await call(endpoint + "?date=" + encodeURIComponent(date))).rows
-              .find((row: Job) => row.id === j.id);
-          if (!fresh || !dialog.open) return;
-          j = fresh;
-          $("h2", dialog).textContent = j.key + " · " + label(j.state);
-          const point = j.data.location;
-          if (pins[2]) pins.pop().remove();
-          if (point) {
-            pins.push(
-              L.circleMarker([point.lat, point.lng], {
-                radius: 9,
-                color: "#305edf",
-                fillColor: "#fff",
-                fillOpacity: 1,
-                weight: 4,
-              }).bindTooltip("Driver", { permanent: true }).addTo(map),
-            );
-          }
-          const status = $("#dispatchMap", dialog).nextElementSibling!;
-          status.textContent = point
-            ? "Simulated driver · " + new Date(point.at).toLocaleTimeString()
-            : "Driver location unavailable";
-          follow?.checked && pins[2] &&
-            map.panTo(pins[2].getLatLng(), { animate: true });
-        } catch {
-          $("#dispatchMap", dialog).nextElementSibling!.textContent =
-            "Simulation update failed.";
-        } finally {
-          refreshing = false;
-        }
-        return;
-      }
       refreshing = true;
       try {
         await post(j, "reconcile");
@@ -630,7 +573,7 @@ export async function dispatchBoard(
     dialog.addEventListener("close", () => {
       clearInterval(poll);
       map.remove();
-      if (!sim && root.isConnected) run(load);
+      if (root.isConnected) run(load);
     });
   }
   function searchStatus(d: Job) {
@@ -672,15 +615,6 @@ export async function dispatchBoard(
       rows.indexOf(j)
     }">
  <div class="row">
- ${
-      sim && s === "ready"
-        ? html`
-          <label
-            class="group-check"><input type="checkbox" aria-label="Group ${j
-              .key}" ${group.has(j.key) ? "checked" : ""}> Group</label>
-        `
-        : ""
-    }
  ${
       s === "quoted" && response.mode !== "QUOTE_ONLY"
         ? html`
@@ -760,7 +694,7 @@ export async function dispatchBoard(
         }</ol></details></div>`
         : ""
     }
- ${!sim && ["dispatching", "searching"].includes(s) ? searchStatus(d) : ""}
+ ${["dispatching", "searching"].includes(s) ? searchStatus(d) : ""}
  ${
       a
         ? html`<p>${a.name} · ${a.vehicle} ${phoneLink(a.phone)}</p>`
@@ -810,19 +744,14 @@ export async function dispatchBoard(
         ]
         : ""
     }
- ${
-      active && sim && !(s === "transit" && stops.length)
-        ? button("advance", "Advance simulation", true)
-        : ""
-    }
  ${j.id ? button("track", "Track & history") : ""}
  ${
-      !sim && a && j.job_id && (active || s === "completed")
+      a && j.job_id && (active || s === "completed")
         ? button("chat", chatTitle(j.id), hasUnread(j.id))
         : ""
     }
  ${
-      s === "review" || s === "dispatching" || active && !sim
+      s === "review" || s === "dispatching" || active
         ? button("reconcile", "Reconcile")
         : ""
     }
@@ -837,7 +766,7 @@ export async function dispatchBoard(
         ? button("cancel", "Cancel delivery")
         : ""
     }
- ${active && !sim && a ? button("complete", "Complete manually") : ""}
+ ${active && a ? button("complete", "Complete manually") : ""}
  ${s === "completed" && !j.amount ? button("fee", "Confirm final fee", true) : ""}
  ${j.amount && !j.paid_at ? button("pay", "Driver payment", true) : ""}
  ${j.paid_at ? button("correct", "Correct payment") : ""}
@@ -1616,7 +1545,7 @@ export async function dispatchBoard(
         <div class="dispatch-title">
           <h1>${report ? "Payments" : "Dispatch"}</h1>
           <span class="dispatch-mode">${response.mode.replace("_", " ")}</span>
-          ${sim ? "" : html`<button id="gaadiya-auth" class="secondary">${gaadiyaSignedIn ? "Sign out of Gaadiya" : "Gaadiya login"}</button>`}
+          ${training ? "" : html`<button id="gaadiya-auth" class="secondary">${gaadiyaSignedIn ? "Sign out of Gaadiya" : "Gaadiya login"}</button>`}
           <button id="switch" class="secondary">${report
             ? "Deliveries"
             : "Payments"}</button>
@@ -1628,13 +1557,12 @@ export async function dispatchBoard(
             </svg>
           </button>
         </div>
-        ${sim
-          ? html`
-            <p
-              class="dispatch-note">Simulation only · No drivers will be booked or paid.</p>
-          `
+        ${training
+          ? html`<div class="notice info small"><b>Training.</b> Pretend orders, drivers and payments; nothing here is real. Press Get quote, then Dispatch.
+              Read the driver's answer in Message driver and reply: they come to the shop after that.
+              <div class="actions"><button id="new-order" class="primary">Simulate new order</button></div></div>`
           : ""}
-        <div class="dispatch-dates">
+        ${training ? "" : html`<div class="dispatch-dates">
           <button id="today" aria-pressed="${String(
             date === response.today,
           )}">Today</button>
@@ -1644,7 +1572,7 @@ export async function dispatchBoard(
                 .slice(0, 10),
           )}">Tomorrow</button>
           <input type="date" aria-label="Delivery date" id="when" value="${date}">
-        </div>
+        </div>`}
         <p role="status">${message}</p>
         ${report ? payments() : html`
           <div class="dispatch-metrics">${metrics.map(([k, v]) =>
@@ -1660,7 +1588,6 @@ export async function dispatchBoard(
                   area,
                   state,
                   payment,
-                  scenario === "standard" ? "" : scenario,
                 ].filter(Boolean).length
                 ? " •"
                 : ""}</button>
@@ -1680,36 +1607,10 @@ export async function dispatchBoard(
             ["", "Due", "Paid"],
             payment,
           )}</select></label>
-          ${sim
-            ? html`<label>Simulation<select id="scenario">${
-              options([
-                "standard",
-                "no_drivers",
-                "reassign",
-                "missing_bank",
-                "changed_fee",
-                "unknown_fee",
-                "timeout",
-                "auth_expired",
-                "network",
-                "uncertain",
-                "no_location",
-              ], scenario)
-            }</select></label>`
-            : ""}
           </div>
-          <div class="dispatch-batch" ${group.size || selected.size
+          <div class="dispatch-batch" ${selected.size
             ? ""
             : "hidden"}>
-            ${sim
-              ? html`
-                <span ${group.size ? "" : "hidden"}>${group.size === 1
-                  ? "Select another ready order to group."
-                  : "One driver · One payment"}</span><button id="group" class="primary"
-                  ${group.size < 2 ? "hidden" : ""}>Quote group (${group
-                    .size})</button>
-              `
-              : ""}
             <button id="bulk" class="primary" ${selected.size
               ? ""
               : "hidden"}>Dispatch selected (${selected.size})</button>
@@ -1721,6 +1622,13 @@ export async function dispatchBoard(
     const changeDate = (v: string) => {
       if (v) location.search = "?tab=dispatch&date=" + v;
     };
+    if (training) {
+      $("#new-order").onclick = () =>
+        run(async () => {
+          training.add();
+          await load();
+        });
+    } else {
     $("#today").onclick = () => changeDate(response.today);
     $("#tomorrow").onclick = () =>
       changeDate(
@@ -1731,12 +1639,13 @@ export async function dispatchBoard(
       );
     $<HTMLInputElement>("#when").onchange = (e) =>
       changeDate((e.target as HTMLInputElement).value);
+    }
     $("#switch").onclick = () => {
       report = !report;
       draw();
     };
     $("#refresh").onclick = () => run(load);
-    if (!sim) $("#gaadiya-auth").onclick = () => run(gaadiyaLogin);
+    if (!training) $("#gaadiya-auth").onclick = () => run(gaadiyaLogin);
     if (report) {
       $<HTMLSelectElement>("#period").onchange = (e) => {
         period = (e.target as HTMLSelectElement).value;
@@ -1747,6 +1656,11 @@ export async function dispatchBoard(
           const p = response.payments.find((j: Job) =>
             j.id === el.dataset.jump
           );
+          if (training) {
+            report = false;
+            search = p.key;
+            return draw();
+          }
           location.search = "?tab=dispatch&date=" + p.date + "&find=" +
             encodeURIComponent(p.key);
         }
@@ -1819,10 +1733,8 @@ export async function dispatchBoard(
         const checkbox = $<HTMLInputElement>("input", el);
         if (checkbox) {
           checkbox.onchange = () => {
-            const set = j.state === "ready" ? group : selected;
-            const value = j.state === "ready" ? j.key : j.id;
-            if (checkbox.checked) set.add(value);
-            else set.delete(value);
+            if (checkbox.checked) selected.add(j.id);
+            else selected.delete(j.id);
             draw();
             root.querySelector<HTMLInputElement>(
               'article[data-index="' + rows.indexOf(j) + '"] input',
@@ -1919,32 +1831,13 @@ export async function dispatchBoard(
         if (el.id === "area") area = el.value;
         if (el.id === "state") state = el.value;
         if (el.id === "payment") payment = el.value;
-        if (el.id === "scenario") scenario = el.value;
         $("#filters").textContent =
-          [area, state, payment, scenario === "standard" ? "" : scenario].some(
-              Boolean,
-            )
+          [area, state, payment].some(Boolean)
             ? "Filters •"
             : "Filters";
         filter();
       }
     );
-    if (sim) {
-      $("#group").onclick = () =>
-        run(async () => {
-          const result = await call(endpoint, {
-            action: "group",
-            date,
-            keys: [...group],
-            scenario,
-          });
-          group.clear();
-          state = area = payment = "";
-          search = result.key;
-          message = "Review the stop order and combined quote before dispatch.";
-          await load();
-        });
-    }
     $("#bulk").onclick = () =>
       run(async () => {
         const queue = rows.filter((j) =>
@@ -2000,12 +1893,12 @@ export async function dispatchBoard(
       return;
     }
     if (
-      checking || busy || sim || report || document.hidden ||
+      checking || busy || report || document.hidden ||
       root.querySelector("dialog") ||
       document.activeElement?.closest("input,select")
     ) return;
     // Every 4 seconds while a driver is being found, every 30 after that.
-    const all = Date.now() - checked >= 30000;
+    const all = !!training || Date.now() - checked >= 30000;
     const jobs = rows.filter((j) =>
       j.state === "searching" || all && running.includes(j.state)
     );
@@ -2029,5 +1922,5 @@ export async function dispatchBoard(
     } finally {
       checking = false;
     }
-  }, 4000);
+  }, training ? 1000 : 4000);
 }

@@ -3,7 +3,8 @@
 import { dispatchBoard, sendWithGaadiya } from "./dispatch.ts";
 import { uploadTo } from "./image.ts";
 import { $, api, copyBtn, html, mvr, raw, type Raw, render, store } from "./lib.ts";
-import { showInbox, watchInbox } from "./inbox.ts";
+import { showInbox, showTraining, watchInbox } from "./inbox.ts";
+import { createTraining } from "./training.ts";
 import { baseMap, type Pin, pinPicker } from "./map.ts";
 import { metres, nearestRoute } from "./route.ts";
 import { qrSvg } from "./qr.ts";
@@ -94,10 +95,17 @@ function go(q: Record<string, string>) {
 }
 addEventListener("popstate", () => route());
 
+/** Kept while the page is open, so going to another tab and back keeps the training orders. */
+let trainer: ReturnType<typeof createTraining> | undefined;
+function training() {
+  const t = trainer ??= createTraining(maleToday(), (m) => params().get("tab") === "training" && showTraining(m));
+  return dispatchBoard(t.call, (_, body) => shell("training", body), maleToday(), params().get("find") ?? "", t);
+}
+
 function shell(tab: string, body: Raw) {
   render(app, html`
     <nav class="tabs">
-      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["dispatch", "Dispatch"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"]].map(([k, l]) =>
+      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["dispatch", "Dispatch"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"], ["training", "Training"]].map(([k, l]) =>
         html`<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)}
       <button class="secondary" id="out" style="margin-left:auto">Sign out</button>
     </nav>
@@ -105,6 +113,8 @@ function shell(tab: string, body: Raw) {
     <div id="view">${body}</div>`);
   app.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => (b.onclick = () => go({ tab: b.dataset.tab! })));
   $("#out").onclick = () => signOut();
+  if (tab === "training") trainer?.tell();
+  else showTraining([]);
   // Without loading the page again, which would mute the sound until the next tap.
   $("#driver-inbox").onclick = (e) => {
     const a = (e.target as Element).closest("a");
@@ -135,6 +145,7 @@ async function route() {
       case "pack": return await pack(p.get("date") || maleToday());
       case "delivery": return await delivery();
       case "dispatch": return await dispatchBoard(call, shell, p.get("date") || maleToday(), p.get("find") || "");
+      case "training": return await training();
       case "sales":
         switch (p.get("view")) {
           case "profit": return await profit();
