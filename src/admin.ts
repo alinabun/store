@@ -737,7 +737,7 @@ function customerSuggestions(f: HTMLFormElement) {
   }
 }
 
-async function orderDetail(id: string) {
+async function orderDetail(id: string, note = "") {
   const o = await call(`/admin/order?id=${encodeURIComponent(id)}`);
   shell("orders", html`
     <button class="secondary" id="back">← Orders</button>
@@ -767,6 +767,14 @@ async function orderDetail(id: string) {
       ${o.boat ? html`<div class="notice info"><b>⛴ Deliver to the boat ${o.boat.name}</b> at ${o.boat.time}<br>
         ${o.boat.phone ? html`<a href="tel:${o.boat.phone}">Call the boat: ${o.boat.phone}</a> · ` : ""}<a href="${o.boat.followme}" target="_blank" rel="noopener">Track on FollowMe</a></div>` : ""}
       ${o.map_url ? html`<p><a class="btn" href="${o.map_url}" target="_blank" rel="noopener">📍 Open pin in Google Maps</a></p>` : ""}
+      ${o.fulfilment === "delivery" && !["cancelled", "rejected", "delivered"].includes(o.status) ? html`<details id="address"><summary>Change address</summary>
+        <form style="margin-top:var(--space-2)">
+          <label>Address<textarea name="address" maxlength="500" rows="2">${o.address ?? ""}</textarea></label>
+          <p class="hint">Tap the map or drag the pin. The driver goes to the pin.</p>
+          <div class="map" aria-label="Map: tap to move the delivery pin"></div>
+          <div class="row" style="margin-top:var(--space-2)"><button>Save address</button></div>
+        </form><div id="address-err"></div></details>` : ""}
+      ${note ? html`<div class="notice warn small">${note}</div>` : ""}
       ${o.notes ? html`<p class="muted">Notes: ${o.notes}</p>` : ""}
       <p class="small">${o.fulfilment === "pickup" ? "Pickup" : "Delivery"} <b>${o.delivery_date}</b>${o.time_label ? html` at <b>${o.time_label}</b>` : ""} · ${copyBtn(o.status_url, "Copy customer's order link")}</p>
     </div>
@@ -825,6 +833,27 @@ async function orderDetail(id: string) {
       render($("#notify-err"), html`<div class="notice bad">${(err as Error).message}</div>`);
     }
   };
+  const ad = document.querySelector<HTMLDetailsElement>("#address");
+  if (ad) {
+    const f = $<HTMLFormElement>("form", ad), map = $(".map", ad);
+    let pin: Pin | undefined;
+    // Only once it's opened: the map needs its size, and asks for the location.
+    ad.addEventListener("toggle", () =>
+      pinPicker(map, o.pin, (p) => (pin = { lat: p.lat, lng: p.lng }))
+        .catch(() => render(map, html`<div class="notice bad">The map didn't load. Please refresh the page.</div>`)), { once: true });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const save = $<HTMLButtonElement>("button:not([type])", f);
+      save.disabled = true;
+      try {
+        const r = await call("/admin/order-address", { id: o.public_id, address: f.address.value, ...pin });
+        await orderDetail(o.public_id, r.fee_note ?? "");
+      } catch (err) {
+        save.disabled = false;
+        render($("#address-err"), html`<div class="notice bad">${(err as Error).message}</div>`);
+      }
+    };
+  }
   const ga = document.querySelector<HTMLFormElement>("#giveaway");
   if (ga) ga.onsubmit = async (e) => {
     e.preventDefault();
