@@ -363,6 +363,7 @@ ol.dl-list .dl-row::before { content: counter(stop); display: inline-grid; place
 .wa-log p { margin: 0; max-width: 85%; padding: 8px 12px; border-radius: 9px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .wa-log .theirs { align-self: flex-start; background: var(--surface); }
 .wa-log .ours { align-self: flex-end; background: var(--dark-roast); color: var(--text-inverse); }
+.wa-log .event { align-self: center; padding: 2px 12px; text-align: center; font-size: .85rem; color: var(--text-muted); }
 .wa-log .small { display: block; opacity: .8; }
 .wa-say { display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-3); }
 .wa-say label { flex: 1; margin: 0; }

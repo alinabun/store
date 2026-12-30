@@ -12,6 +12,11 @@ type Call = (path: string, body?: unknown) => Promise<any>;
 let current = ""; // the open chat, kept when going to another tab and back; never in the address, which has their number
 const drafts = new Map<string, string>();
 
+/** The signup message our account page typed for them (rules.ts SIGNUP_ONLY_RE): an event, not something they said. */
+const claimed = (m: { ours: boolean; body: string }) => {
+  const code = m.ours ? null : /^\s*my alina bun code:\s*([a-z]{5}-[a-z]{5}-[a-z]{5})\s*$/i.exec(m.body);
+  return code && `User claimed code: ${code[1].toLowerCase()}`;
+};
 const who = (c: Chat) => c.name || c.phone || "Hidden number";
 const QUIET = 11 * 60_000; // the Mac checks in every 5 minutes
 
@@ -67,7 +72,7 @@ export async function communication(call: Call, shell: (body: Raw) => void, when
     }
     const rows = html`${link.chats.map((c) => html`<button type="button" data-chat="${c.chat}" class="${c.chat === current ? "on" : ""}">
         <b>${who(c)}</b> ${c.unread ? html`<span class="unread" aria-label="${c.unread} new">${c.unread}</span>` : ""}
-        <span class="last">${c.ours ? "You: " : ""}${c.body}</span><span class="small muted">${when(c.at)}</span></button>`)}
+        <span class="last">${c.ours ? "You: " : ""}${claimed(c) ?? c.body}</span><span class="small muted">${when(c.at)}</span></button>`)}
       ${link.chats.length ? "" : html`<p class="muted">No messages yet.</p>`}`;
     if (rows.s !== shownList) {
       render(list, rows);
@@ -126,7 +131,7 @@ export async function communication(call: Call, shell: (body: Raw) => void, when
     if (chat !== current || !root.isConnected) return;
     const box = $(".wa-log", pane);
     const mark = { queued: "waiting to send", failed: "⚠️ not sent" } as Record<string, string>;
-    const body = html`${messages.map((m) => html`<p class="${m.ours ? "ours" : "theirs"}">${m.body}<span class="small">${
+    const body = html`${messages.map((m) => html`<p class="${claimed(m) ? "event" : m.ours ? "ours" : "theirs"}">${claimed(m) ?? m.body}<span class="small">${
       [when(m.at), m.sent_by, mark[m.status]].filter(Boolean).join(" · ")}</span></p>`)}`;
     if (body.s !== shownLog) {
       const atEnd = !shownLog || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
