@@ -3,6 +3,7 @@
 import { dispatchBoard, sendWithGaadiya } from "./dispatch.ts";
 import { uploadTo } from "./image.ts";
 import { $, api, copyBtn, html, mvr, raw, type Raw, render, store } from "./lib.ts";
+import { communication } from "./communication.ts";
 import { showInbox, showTraining, watchInbox } from "./inbox.ts";
 import { createTraining } from "./training.ts";
 import { baseMap, type Pin, pinPicker } from "./map.ts";
@@ -105,7 +106,7 @@ function training() {
 function shell(tab: string, body: Raw) {
   render(app, html`
     <nav class="tabs">
-      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["dispatch", "Dispatch"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["customers", "Customers"], ["products", "Products"], ["training", "Training"]].map(([k, l]) =>
+      ${[["orders", "Orders"], ["pack", "Pack"], ["delivery", "Delivery"], ["dispatch", "Dispatch"], ["sales", "Sales"], ["visitors", "Visitors"], ["production", "Production"], ["days", "Days"], ["invoices", "Invoices"], ["communication", "Communication"], ["customers", "Customers"], ["products", "Products"], ["training", "Training"]].map(([k, l]) =>
         html`<button class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`)}
       <button class="secondary" id="out" style="margin-left:auto">Sign out</button>
     </nav>
@@ -162,6 +163,7 @@ async function route() {
       case "days": return await days();
       case "invoices": return p.get("new") ? await newInvoice() : await invoices();
       case "customers": return await customers(p.get("sort") ?? "buns");
+      case "communication": return await communication(call, (body) => shell("communication", body), when);
       case "products": return await products();
       default: return p.get("new") ? await newOrder() : await orders(p);
     }

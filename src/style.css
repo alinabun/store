@@ -352,3 +352,26 @@ ol.dl-list .dl-row::before { content: counter(stop); display: inline-grid; place
 /* A new message from a driver, on every manager tab */
 .unread { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--bad-text); color: #fff; font-size: .8rem; line-height: 20px; text-align: center; }
 .driver-new { display: block; overflow-wrap: anywhere; }
+
+/* Admin → Communication: the chats, and the open one beside them (on a phone, one at a time) */
+.wa { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: var(--space-4); align-items: start; }
+.wa-list { max-height: 70vh; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding: 2px; }
+.wa-list button { display: block; width: 100%; max-width: none; margin: 0; padding: 10px 12px; text-align: left; background: var(--surface); color: inherit; border: 0; border-radius: 9px; }
+.wa-list button.on { outline: 2px solid var(--golden-crust); }
+.wa-list .last { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.wa-log { height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }
+.wa-log p { margin: 0; max-width: 85%; padding: 8px 12px; border-radius: 9px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wa-log .theirs { align-self: flex-start; background: var(--surface); }
+.wa-log .ours { align-self: flex-end; background: var(--dark-roast); color: var(--text-inverse); }
+.wa-log .small { display: block; opacity: .8; }
+.wa-say { display: flex; gap: var(--space-2); align-items: flex-end; margin-top: var(--space-3); }
+.wa-say label { flex: 1; margin: 0; }
+.wa-say textarea { width: 100%; }
+.wa-say button { flex: none; width: auto; margin: 0; }
+.wa-qr svg { display: block; width: 280px; max-width: 100%; height: auto; }
+.wa-back { display: none; }
+@media (max-width: 700px) {
+  .wa { grid-template-columns: 1fr; }
+  .wa.open .wa-list, .wa:not(.open) .wa-chat { display: none; }
+  .wa-back { display: inline-block; }
+}
