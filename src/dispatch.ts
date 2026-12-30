@@ -113,6 +113,7 @@ export async function sendWithGaadiya(
 /** One tap sends these to the driver. */
 const QUICK = [
   "We are lowering the package now.",
+  "Please send us your BML account number (MVR).",
   "OK, thank you.",
   "Your package is ready. Please come to the shop.",
   "Please wait 5 minutes.",
@@ -1577,7 +1578,7 @@ export async function dispatchBoard(
         </div>
         ${training
           ? html`<div class="notice info small"><b>Training.</b> Pretend orders, drivers and payments; nothing here is real. Press Get quote, then Dispatch.
-              Read the driver's answer in Message driver and reply: they come to the shop after that.
+              In Message driver, ask for their bank account before or after they pick up: they finish the delivery after answering.
               <div class="actions"><button id="new-order" class="primary">Simulate new order</button></div></div>`
           : ""}
         ${training ? "" : html`<div class="dispatch-dates">

@@ -51,7 +51,7 @@ export function createTraining(date: string, changed: (messages: TrainingMessage
     const { quote, ...c } = CUSTOMERS[(n - 1) % CUSTOMERS.length];
     jobs.unshift({
       id: crypto.randomUUID(), n, key: `SIM-${n}`, state: "ready", stage: "packing", price: quote, quote: null, fee: null, amount: null,
-      paid_at: null, history: [], chat: [], agrees: n % 2 === 1, right: n % 2 === 1 ? ACCOUNTS.first : ACCOUNTS.other,
+      paid_at: null, history: [], chat: [], right: n % 2 === 1 ? ACCOUNTS.first : ACCOUNTS.other,
       data: { date, route: { ...c, pickup: PICKUP, notes: "", charge: quote }, driver: null },
     });
   }
@@ -67,28 +67,31 @@ export function createTraining(date: string, changed: (messages: TrainingMessage
       j.job_id = "training";
       j.account = ACCOUNTS.first;
       move(j, "assigned");
-      j.chat.push({ driver: false, name: "Alina Bun", at: iso(),
-        text: `Hi, this is Alina Bun. Is ${ACCOUNTS.first} the right BML account (MVR) for your delivery payment? Please reply yes, or send us the right number.` });
-      note(j, "asked the driver about the account");
-      later(j, step * 0.6, () => {
-        says(j, j.agrees ? "Yes" : "No, that's not my account");
-        if (j.agrees) j.answered = true;
-        else later(j, step * 0.4, () => { says(j, `Please send it to ${ACCOUNTS.other}`); j.answered = true; });
+      later(j, step, () => {
+        move(j, "arriving");
+        says(j, "I'm here at the shop");
+        later(j, step, () => pickedUp(j));
       });
     });
   }
 
-  function replied(j: Order) {
-    if (j.state !== "assigned" || !j.answered || j.coming) return;
-    j.coming = true;
-    later(j, step, () => {
-      move(j, "arriving");
-      says(j, "I'm here at the shop");
-      later(j, step, () => {
-        move(j, "transit");
-        later(j, step, () => move(j, "completed"));
-      });
-    });
+  function pickedUp(j: Order) {
+    move(j, "transit");
+    finish(j);
+  }
+  /** Asked for their account, before or after pickup, the driver sends it. */
+  function asked(j: Order) {
+    if (!j.data.driver || j.asked) return;
+    j.asked = true;
+    setTimeout(() => {
+      if (j.state === "cancelled") return;
+      says(j, `Please send it to ${j.right}`);
+      j.answered = true;
+      finish(j);
+    }, step * 0.6);
+  }
+  function finish(j: Order) {
+    if (j.state === "transit" && j.answered) later(j, step, () => move(j, "completed"));
   }
 
   function act(j: Order, b: Order): unknown {
@@ -102,7 +105,7 @@ export function createTraining(date: string, changed: (messages: TrainingMessage
       case "messages": return { messages: j.chat };
       case "message":
         j.chat.push({ driver: false, name: "Alina Bun", text: b.text, at: iso() });
-        replied(j);
+        if (/account/i.test(b.text)) asked(j);
         return {};
       case "cancel":
         is(...under);
