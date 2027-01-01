@@ -35,7 +35,10 @@ with `data-track="name"` to count it; links to other sites are counted by their 
    (max 50 buns per day and 50 per flavour, both editable); after it, and on the day, only the extras baked beyond
    the orders, and returns the order ID (`AB-7K4Q`) and the status token.
    Delivery is to an address or to a boat (picked from FollowMe's boat list, imported daily, plus the time it will
-   be at the pin). Delivery outside Malé adds MVR 80 (editable); pickup is free.
+   be at the pin). Delivery is by Gaadiya, whose prices are the source of truth. The normal fee is a fixed amount per area
+   (Malé, Hulhulé, Hulhumalé), kept in step by hand in admin Days → Ordering settings; the backend looks it up from the
+   pin (`/delivery-fee`) and works it out again when the order is placed. Some customers have their own fee. Express
+   (today, to an address) adds an extra the backend gets live from Gaadiya (`/express-fee`). Pickup is free.
    Customers choose a time: delivery is ASAP or after an hour from 9 AM to 10 PM; pickup is every half hour, 8 AM to 11 PM.
    Their details (name, phone, pin or boat) are saved only on their phone, with a list to pick from and a "Clear form" button.
 2. `/order/?t=…` shows the bank details (the USD account and amount for USD orders, with a USD QR) and a PayMV QR for the total (scan with the BML app, or save it and scan
