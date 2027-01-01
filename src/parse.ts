@@ -7,15 +7,20 @@ const DIGITISH: Record<string, string> = {
   O: "0", o: "0", D: "0", Q: "0", I: "1", l: "1", i: "1", "|": "1", S: "5", s: "5", B: "8", Z: "2", z: "2", G: "6", g: "9",
 };
 
+/** A BML slip's reference: BLAZ + 12 digits, or since Jan 2027 letters and digits mixed (13 seen). Same rule in store/rules.ts. */
+export const REFERENCE_RE = /^BLAZ(?:\d{12}|(?=\d*[A-Z])(?=[A-Z]*\d)[A-Z0-9]{12,16})$/;
+
 export interface Slip { reference: string | null; amount: string | null; currency: "MVR" | "USD" | null; date: string | null; toAccount: string | null }
 
 export function parseSlip(text: unknown): Slip {
   const t = String(text ?? "").replace(/\r/g, "");
 
   // "BLAZ" (sometimes read as 8LAZ / BLA2) + 12 digits, possibly split by spaces or misread.
-  let reference = null;
+  // New style (letters and digits, 13 seen): kept as read, since 0/O and 1/I can't be told apart; the customer checks it.
+  const mixed = t.match(/\bBLA[Z2]\s?([A-Z0-9]{13,16})\b/);
+  let reference = mixed && REFERENCE_RE.test("BLAZ" + mixed[1]) ? "BLAZ" + mixed[1] : null;
   const ref = t.match(/[B8]\s*L\s*A\s*[Z2]\s*([0-9OoDQIli|SsBZzGg ]{12,24})/);
-  if (ref) {
+  if (!reference && ref) {
     const digits = [...ref[1].replace(/\s+/g, "")].map((c) => DIGITISH[c] ?? c).join("").slice(0, 12);
     if (/^\d{12}$/.test(digits)) reference = "BLAZ" + digits;
   }

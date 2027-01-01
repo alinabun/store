@@ -2,7 +2,7 @@
 // Shared by the order page (an order) and the account page (what a credit customer owes); `Payee` says which.
 import { compressImage, readText, uploadTo } from "./image.ts";
 import { $, copyBtn, html, mvr, raw, type Raw, render } from "./lib.ts";
-import { type MibSlip, parseMibSlip, parseSlip, type Slip } from "./parse.ts";
+import { type MibSlip, parseMibSlip, parseSlip, type Slip, REFERENCE_RE } from "./parse.ts";
 import { qrPngUrl } from "./qr.ts";
 import { track } from "./track.ts";
 
@@ -204,7 +204,7 @@ async function submit(p: Payee) {
     pay = { mib: { sent_at: at, ...(name ? { from_name: name } : {}), ...(acct ? { from_account: acct } : {}) } };
   } else {
     const reference = $<HTMLInputElement>("#ref").value.replace(/\s+/g, "").toUpperCase();
-    if (!/^BLAZ\d{12}$/.test(reference)) return err("Please check the reference number. It starts with BLAZ followed by 12 numbers.");
+    if (!REFERENCE_RE.test(reference)) return err("Please check the reference number. It starts with BLAZ. Copy it exactly as it shows on your receipt.");
     pay = { reference };
   }
   const btn = $<HTMLButtonElement>("#send");

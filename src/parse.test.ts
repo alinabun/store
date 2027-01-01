@@ -1,6 +1,6 @@
 // deno test src/
 import assert from "node:assert/strict";
-import { parseMibSlip, parseSlip } from "./parse.ts";
+import { parseMibSlip, parseSlip, REFERENCE_RE } from "./parse.ts";
 
 // Roughly what Tesseract returns for a BML slip.
 const SLIP = `Thank you. Transfer transaction is successful.
@@ -33,6 +33,12 @@ Deno.test("USD slip (same layout, made-up sender and reference)", () => {
 Deno.test("typical OCR mistakes in the reference", () => {
   assert.equal(parseSlip("Reference 8LAZ 9743 5278 l67I").reference, "BLAZ974352781671");
   assert.equal(parseSlip("Reference BLA2974352O81671").reference, "BLAZ974352081671");
+});
+
+Deno.test("new BML references mix letters and digits; mistyped old ones are still refused", () => {
+  assert.equal(parseSlip(SLIP.replace("BLAZ974352781671", "BLAZ2K4WTPG83LMQQ")).reference, "BLAZ2K4WTPG83LMQQ");
+  for (const ok of ["BLAZ974352781671", "BLAZ2K4WTPG83LMQQ"]) assert.ok(REFERENCE_RE.test(ok), ok);
+  for (const bad of ["BLAZ97435278167", "BLAZ9743527816711", "BLAZ12AB", "BLAZINGHOTBUNSS", "XBLAZ2K4WTPG83LMQQ"]) assert.ok(!REFERENCE_RE.test(bad), bad);
 });
 
 Deno.test("amounts with thousands separators, and fallback without an Amount row", () => {
